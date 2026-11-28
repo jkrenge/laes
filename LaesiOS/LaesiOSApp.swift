@@ -74,7 +74,65 @@ struct RootView: View {
     }
 }
 
+/// iPad: the search field at the top of a screen's list. The navigation bar's own would sit a row lower.
+struct SidebarSearch: View {
+    let prompt: String
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Color.subtle).accessibilityHidden(true)
+            TextField(prompt, text: $text).autocorrectionDisabled().submitLabel(.search)
+            if !text.isEmpty {
+                Button("Clear", systemImage: "xmark.circle.fill") { text = "" }.labelStyle(.iconOnly).foregroundStyle(Color.subtle)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .background(Color.primary.opacity(0.06), in: Capsule())
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+    }
+}
+
+/// iPad: a row of the list at a screen's left: tapped to open, rounded and tinted while open.
+struct SidebarRow<Label: View>: View {
+    let isSelected: Bool
+    var badge = 0
+    let action: () -> Void
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        // Not a Button: a plain one would lose the tint of a label's icon.
+        label.frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: action)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(.default, action)
+            .badge(badge)
+            .listRowBackground(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isSelected ? Color.primary.opacity(0.08) : .clear))
+            .listRowSeparator(.hidden)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
 extension View {
+    /// iPad: the list at a screen's left, on the screen's own background and close under the search field.
+    func sidebarList() -> some View {
+        listStyle(.sidebar).scrollContentBackground(.hidden).contentMargins(.top, 4, for: .scrollContent)
+    }
+
+    /// iPad: Tasks and Notes are one screen, list at the left and cards beside it, so the settings and the eye
+    /// share the row of the Calendar, Tasks, Notes switch, as in Calendar. Columns of their own sit a row lower.
+    func padScreen() -> some View {
+        NavigationStack {
+            padding([.trailing, .bottom], 12)
+                .padding(.top, 6)
+                .navigationBarTitleDisplayMode(.inline)
+                .appToolbar()
+        }
+    }
+
     /// The controls every main screen has, at the top right: sync state, settings, and the private toggle last.
     func appToolbar() -> some View { modifier(AppToolbar()) }
 }

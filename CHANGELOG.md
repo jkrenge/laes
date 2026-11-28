@@ -2,6 +2,12 @@
 
 What changed in lães, newest first. The website shows the same list at [laesapp.com/changelog](https://laesapp.com/changelog/).
 
+## 1.0 (build 10), 28 November 2026
+
+- On iPad, Tasks and Notes follow the Mac: the lists sit on the screen's background, with the tasks, a task's details and the open note on cards beside them. Search is always above the lists. Tap an open task again to close its details.
+- On iPad, settings and the eye stay in the top row in every view, sorting sits beside the list's title, and a note's copy and delete buttons are on its card.
+- On iPad held sideways, the calendar's hours are a little taller on smaller screens; scroll to see the rest.
+
 ## 1.0 (build 9), 27 November 2026
 
 - On the Mac, one search in the toolbar (⌘F) finds tasks, notes and meetings, typos forgiven, with the current view's results first. It replaces the search fields in Tasks and Notes.
