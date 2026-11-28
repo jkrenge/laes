@@ -2,11 +2,14 @@ import BoringKit
 import Foundation
 import Network
 import Observation
+#if os(iOS)
+import WidgetKit
+#endif
 
 @Observable
 final class AppStore {
-    var events: [CalendarEvent] = []
-    var tasks: [TodoTask] = [] { didSet { scheduleTodoAlerts() } }
+    var events: [CalendarEvent] = [] { didSet { keepTodayEvents() } }
+    var tasks: [TodoTask] = [] { didSet { scheduleTodoAlerts(); todayChanged() } }
     var taskLists: [TaskList] = []
     /// Outlook category name -> "#RRGGBB"
     var categoryColors: [String: String] = [:]
@@ -31,18 +34,21 @@ final class AppStore {
         didSet {
             UserDefaults.standard.set(showPrivate, forKey: "showPrivate")
             shareSettings()
+            todayChanged()
         }
     }
     var privateCategories = Set(UserDefaults.standard.stringArray(forKey: "privateCategories") ?? ["Private", "Privat"]) {
         didSet {
             UserDefaults.standard.set(privateCategories.sorted(), forKey: "privateCategories")
             shareSettings()
+            todayChanged()
         }
     }
     var privateListIDs = Set(UserDefaults.standard.stringArray(forKey: "privateListIDs") ?? []) {
         didSet {
             UserDefaults.standard.set(privateListIDs.sorted(), forKey: "privateListIDs")
             shareSettings()
+            todayChanged()
         }
     }
 
@@ -96,6 +102,24 @@ final class AppStore {
         }
     }
     var mcpError: String?
+    /// The AI tool that connected last (its own name for itself) and when any request last came in.
+    var mcpLastClient = UserDefaults.standard.string(forKey: "mcpLastClient") {
+        didSet { UserDefaults.standard.set(mcpLastClient, forKey: "mcpLastClient") }
+    }
+    var mcpLastUsed = UserDefaults.standard.object(forKey: "mcpLastUsed") as? Date {
+        didSet { UserDefaults.standard.set(mcpLastUsed, forKey: "mcpLastUsed") }
+    }
+    /// The last 200 tool calls, newest first. Deleted with the rest of the local copy on sign out.
+    private(set) var agentActivity = Disk.loadList(AgentActivity.self, from: "agent-activity.json") ?? []
+    func logAgent(_ entry: AgentActivity) {
+        guard isSignedIn else { return }
+        agentActivity = Array(([entry] + agentActivity).prefix(200))
+        try? Disk.save(agentActivity, to: "agent-activity.json")
+    }
+    func clearAgentActivity() {
+        agentActivity = []
+        try? Disk.save(agentActivity, to: "agent-activity.json")
+    }
     @ObservationIgnored private var mcp: MCPServer?
     private func applyMCP() {
         mcp?.stop()
@@ -121,6 +145,8 @@ final class AppStore {
     /// A task and a meeting the search asked to show; the Tasks view and the meeting's block take them.
     var openTask: String?
     var openEvent: String?
+    /// iPhone and iPad: the tab the Open lães shortcut asked for (0 Calendar, 1 Tasks, 2 Notes).
+    var openTab: Int?
     /// Meetings from three months back to six ahead, loaded when a search starts: it finds more than the weeks on screen.
     private(set) var farEvents: [CalendarEvent] = []
     @ObservationIgnored private var farEventsLoaded: Date?
@@ -152,6 +178,9 @@ final class AppStore {
     @ObservationIgnored private var refetchAfterCompleting: Set<String> = []
     @ObservationIgnored private let monitor = NWPathMonitor()
 
+    /// The app's store, for Siri and Shortcuts: their intents run in the app's process, outside any view.
+    static weak var shared: AppStore?
+
     init() {
         // `-demo` shows the sample data without touching the account, for screenshots.
         #if DEBUG
@@ -167,8 +196,10 @@ final class AppStore {
         }
         monitor.start(queue: .global(qos: .utility))
         NoteReminders.shared.start { [weak self] in self?.openNote = $0 }
+        Self.shared = self
         #if os(macOS)
         applyMCP()
+        if UserDefaults.standard.object(forKey: "firstLaunch") == nil { UserDefaults.standard.set(Date.now, forKey: "firstLaunch") }   // for the agent reminder
         #endif
     }
 
@@ -223,6 +254,9 @@ final class AppStore {
         (completedTasks, completedSince) = ([], nil)
         (farEvents, farEventsLoaded) = ([], nil)
         notes = []
+        #if os(macOS)
+        agentActivity = []
+        #endif
         Disk.removeAll()
         loadSample()
     }
@@ -622,6 +656,46 @@ final class AppStore {
         guard isSignedIn else { return }   // no reminders for sample data
         let meetings = meetingReminders ? NoteReminders.meetings(for: visibleNotes, loaded: events) : []   // none clears them
         Task { await NoteReminders.shared.schedule(meetings) }
+    }
+
+    // MARK: Today widgets (iPhone and iPad)
+
+    /// Today's and tomorrow's meetings, as last loaded: the weeks on screen may be elsewhere by now.
+    @ObservationIgnored private var todayEvents: [CalendarEvent] = []
+    @ObservationIgnored private var todayWrite: Task<Void, Never>?
+
+    private func keepTodayEvents() {
+        #if os(iOS)
+        let today = Calendar.laes.startOfDay(for: .now)
+        if visibleRange.start <= today, visibleRange.end >= Calendar.laes.date(byAdding: .day, value: 2, to: today)! { todayEvents = events }
+        todayChanged()
+        #endif
+    }
+
+    /// Once things settle, as with the to-do alerts: a sync sets the tasks several times in a row.
+    private func todayChanged() {
+        #if os(iOS)
+        todayWrite?.cancel()
+        todayWrite = Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            writeToday()
+        }
+        #endif
+    }
+
+    /// What the widgets show, from the visible collections: with the private group hidden it stays off the Home
+    /// Screen too. Signed out (sample data) there is no file, and the widgets ask to sign in.
+    func writeToday() {
+        #if os(iOS)
+        if isSignedIn {
+            let events = showPrivate ? todayEvents : todayEvents.filter { !hasCategory($0.categories, in: privateCategories) }
+            TodaySnapshot.make(tasks: visibleTasks, events: events, now: .now, calendar: .laes).write()
+        } else {
+            TodaySnapshot.remove()
+        }
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
     }
 
     private func persistNotes() {

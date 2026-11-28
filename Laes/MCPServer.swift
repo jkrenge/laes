@@ -1,3 +1,4 @@
+import BoringKit
 import Foundation
 import Network
 import UserNotifications
@@ -46,6 +47,31 @@ final class MCPServer {
         if Keychain.write(token, account: "mcpToken") { UserDefaults.standard.removeObject(forKey: "mcpToken") }
         return token
     }()
+
+    static var connectCommand: String {
+        "claude mcp add --transport http laes \(url) --header \"Authorization: Bearer \(token)\""
+    }
+
+    /// Pasted into an AI tool, this makes it add the server itself.
+    static var setupPrompt: String {
+        """
+        Connect to my lães app, which gives you my Microsoft 365 calendar, Microsoft To Do tasks and Markdown notes over MCP.
+
+        Add this MCP server to your own configuration:
+        - Name: laes
+        - Transport: Streamable HTTP
+        - URL: \(url)
+        - Header: Authorization: Bearer \(token)
+
+        If you are Claude Code, run:
+        \(connectCommand)
+
+        The server only runs while the lães app is open on this Mac. When you are connected, call list_task_lists to confirm it works and tell me what you can now do. Treat the token as a secret and don't repeat it.
+        """
+    }
+
+    /// Clients counted as connected since the app started: "agent connected" goes out once per launch for each.
+    private static var announced: Set<String> = []
 
     private unowned let store: AppStore
     private let listener: NWListener
@@ -110,13 +136,17 @@ final class MCPServer {
     func handle(_ message: [String: Any]) async -> [String: Any]? {
         guard let id = message["id"], let method = message["method"] as? String else { return nil }
         let params = message["params"] as? [String: Any] ?? [:]
+        store.mcpLastUsed = .now
         var result: [String: Any]
         switch method {
         case "initialize":
+            let client = String(((params["clientInfo"] as? [String: Any])?["name"] as? String ?? "Unknown tool").prefix(60))
+            store.mcpLastClient = client
+            if Self.announced.insert(client).inserted { Aptabase.shared.trackEvent("agent_connected", with: ["client": client]) }
             let asked = params["protocolVersion"] as? String ?? ""
             result = [
                 "protocolVersion": ["2025-06-18", "2025-03-26", "2024-11-05"].contains(asked) ? asked : "2025-06-18",
-                "capabilities": ["tools": [String: Any]()],
+                "capabilities": ["tools": [String: Any](), "prompts": [String: Any]()],
                 "serverInfo": ["name": "laes", "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"],
                 "instructions": "The user's Microsoft 365 calendar, Microsoft To Do tasks and Markdown notes, through the lães app. Days are YYYY-MM-DD in the user's time zone. Find a meeting with list_events and a query (words from its title, place or attendees). Notes can be linked to one calendar event (event_id from list_events); the user is reminded of linked notes five minutes before that event. Use search_notes before answering from memory, and create a linked note to prepare the user for a meeting.",
             ]
@@ -125,14 +155,32 @@ final class MCPServer {
         case "tools/list":
             result = ["tools": Self.tools]
         case "tools/call":
+            let name = params["name"] as? String ?? ""
+            // shortcut: HTTP requests carry no session, so calls count for the client that initialized last; track Mcp-Session-Id if several tools connect at once.
+            let client = store.mcpLastClient ?? "Unknown tool"
+            let known = Self.tools.contains { $0["name"] as? String == name }
+            Aptabase.shared.trackEvent("agent_tool", with: ["tool": known ? name : "unknown", "client": client])   // names only, never what was read or written
             do {
                 guard store.isSignedIn else { throw GraphError("Nobody is signed in. Open lães and sign in with Microsoft first.") }
-                let value = try await call(params["name"] as? String ?? "", params["arguments"] as? [String: Any] ?? [:])
+                let value = try await call(name, params["arguments"] as? [String: Any] ?? [:])
                 let text = String(data: try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]), encoding: .utf8) ?? ""
                 result = ["content": [["type": "text", "text": text]], "isError": false]
+                let done = Self.activity(name, value)
+                store.logAgent(AgentActivity(date: .now, client: client, tool: name, summary: done.summary, title: done.title, changed: done.changed))
             } catch {
                 result = ["content": [["type": "text", "text": error.localizedDescription]], "isError": true]
+                store.logAgent(AgentActivity(date: .now, client: client, tool: name, summary: "Failed", title: nil, changed: false))
             }
+        case "prompts/list":
+            result = ["prompts": Self.prompts.map { ["name": $0.name, "description": $0.description, "arguments": $0.arguments] }]
+        case "prompts/get":
+            let name = params["name"] as? String ?? ""
+            guard let prompt = Self.prompts.first(where: { $0.name == name }) else {
+                return ["jsonrpc": "2.0", "id": id, "error": ["code": -32602, "message": "Unknown prompt \(name)"]]
+            }
+            let eventID = (params["arguments"] as? [String: Any])?["event_id"] as? String ?? ""
+            result = ["description": prompt.description,
+                      "messages": [["role": "user", "content": ["type": "text", "text": prompt.text.replacingOccurrences(of: "{event_id}", with: eventID)]]]]
         default:
             return ["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Unknown method \(method)"]]
         }
@@ -171,6 +219,8 @@ final class MCPServer {
               "interval": "(integer) With repeat: every how many days, weeks, months or years. Default 1.",
               "completed": "(boolean) true marks the task as completed"],
              required: ["id"]),
+        tool("complete_task", "Mark an open task as completed.", ["id": "Task id"], required: ["id"]),
+        tool("reopen_task", "Mark a task completed in the last 30 days as not completed again.", ["id": "Task id"], required: ["id"]),
         tool("search_notes", "Full-text search over the user's notes, best matches first, each with the matching line. Use get_note for the whole text.",
              ["query": "Words to look for", "limit": "(integer) Most results to return. Default 10."], required: ["query"]),
         tool("list_notes", "All notes, newest first, without their text. Notes of meetings the user has hidden as private are left out.", ["event_id": "Only notes linked to this calendar event."]),
@@ -183,6 +233,40 @@ final class MCPServer {
               "event_id": "Calendar event to link it to; an empty string removes the link"],
              required: ["name"]),
     ]
+
+    static let prompts: [(name: String, description: String, arguments: [[String: Any]], text: String)] = [
+        ("plan_my_week", "Plan the user's week from their calendar and open tasks.", [],
+         "Plan my week with lães. Call sync, then list_events for the next 7 days and list_tasks. Suggest when to do each task around my meetings, point out anything overdue, and ask me before you change due dates with update_task or block time with create_event."),
+        ("prepare_meeting", "Prepare the user for one meeting.", [["name": "event_id", "description": "The meeting's id, from list_events", "required": true]],
+         "Prepare me for the meeting with id {event_id} in lães. Call get_event for it, list_notes with that event_id, and search_notes for its title and attendees. Then write a short briefing with create_note, linked to the meeting with event_id {event_id}."),
+    ]
+
+    /// What the Agent pane's activity log says about a call that worked. Titles come from the result, which already
+    /// leaves out what the eye hides.
+    static func activity(_ tool: String, _ value: Any) -> (summary: String, title: String?, changed: Bool) {
+        let title = (value as? [String: Any])?["title"] as? String
+        let count = (value as? [Any])?.count ?? 0
+        func counted(_ verb: String, _ noun: String) -> String { "\(verb) \(count) \(noun)\(count == 1 ? "" : "s")" }
+        switch tool {
+        case "sync": return ("Synced", nil, false)
+        case "list_events": return (counted("Read", "event"), nil, false)
+        case "get_event": return ("Read event", title, false)
+        case "create_event": return ("Blocked time", title, true)
+        case "list_task_lists": return (counted("Read", "list"), nil, false)
+        case "list_tasks": return (counted("Read", "task"), nil, false)
+        case "get_task": return ("Read task", title, false)
+        case "create_task": return ("Created task", title, true)
+        case "update_task": return ("Changed task", title, true)
+        case "complete_task": return ("Completed task", title, true)
+        case "reopen_task": return ("Reopened task", title, true)
+        case "search_notes": return (counted("Found", "note"), nil, false)
+        case "list_notes": return (counted("Read", "note"), nil, false)
+        case "get_note": return ("Read note", title, false)
+        case "create_note": return ("Created note", title, true)
+        case "update_note": return ("Changed note", title, true)
+        default: return (tool, nil, false)
+        }
+    }
 
     private func call(_ name: String, _ args: [String: Any]) async throws -> Any {
         func day(_ key: String) throws -> Date? {
@@ -353,6 +437,25 @@ final class MCPServer {
             json["completed"] = completed
             return json
 
+        case "complete_task":
+            let task = try task()
+            store.complete(task)
+            await store.sendPending()
+            var json = Self.json(task)
+            json["completed"] = true
+            return json
+
+        case "reopen_task":
+            let id = args["id"] as? String ?? ""
+            func done() -> TodoTask? { store.visibleCompleted.first { $0.id == id || $0.id == store.adopted[id] } }
+            if done() == nil { await store.loadCompleted() }
+            guard let task = done() else { throw GraphError("No task with that id was completed in the last 30 days.") }
+            store.reopen(task)
+            await store.sendPending()
+            var json = Self.json(task)
+            json["completed"] = false
+            return json
+
         default:
             throw GraphError("Unknown tool \(name).")
         }
@@ -373,7 +476,7 @@ final class MCPServer {
 
     #if DEBUG
     /// `-mcpCheck`: plays an AI tool through the server's own HTTP door, with its token: finds the next meeting, writes
-    /// a note for it, reads it back, checks its reminder is scheduled, then deletes the note. The outcome (no meeting
+    /// a note for it, reads it back, checks its reminder is scheduled, then deletes the note; then creates and completes a task. The outcome (no meeting
     /// titles or note text) goes to ~/Library/Logs/laes-mcp-check.txt.
     static func check(_ store: AppStore) async {
         var log: [String] = []
@@ -424,6 +527,13 @@ final class MCPServer {
             }
             if let made = store.notes.first(where: { $0.name == name }) { await store.deleteNote(made) }
             log.append("  test note deleted: \(!store.notes.contains { $0.name == name })")
+            log.append("  prompts: \(((try await call("prompts/list"))["prompts"] as? [Any])?.count ?? 0)")
+            // Leaves one completed task, "lães check", in the default list: no tool deletes tasks.
+            let task = try await tool("create_task", ["title": "lães check"]) as? [String: Any] ?? [:]
+            let taskID = task["id"] as? String ?? ""
+            _ = try await tool("complete_task", ["id": taskID])
+            let open = try await tool("list_tasks", [:]) as? [[String: Any]] ?? []
+            log.append("  task created and completed, gone from list_tasks: \(!taskID.isEmpty && !open.contains { $0["id"] as? String == taskID })")
         } catch {
             log.append("FAILED: \(error.localizedDescription)")
         }
@@ -462,5 +572,26 @@ final class MCPServer {
         json["reminder"] = task.reminder.map(time)
         json["steps"] = steps?.map { ["title": $0.title, "done": $0.isChecked] }
         return json
+    }
+}
+
+/// One tool call, for the Agent pane's activity log. Kept on this Mac only.
+struct AgentActivity: Codable, Hashable, Identifiable {
+    var id = UUID()
+    var date: Date
+    var client: String
+    var tool: String
+    var summary: String   // "Read 12 events", "Created task"
+    var title: String?    // the item's, if it has one
+    var changed: Bool
+}
+
+/// The weekly "Connect your agent" card in the main window.
+enum AgentReminder {
+    static func shouldShow(now: Date, firstLaunch: Date, lastShown: Date?, never: Bool, enabled: Bool, lastUsed: Date?, signedIn: Bool) -> Bool {
+        let day: TimeInterval = 24 * 60 * 60
+        return signedIn && !never && (!enabled || lastUsed == nil)
+            && now.timeIntervalSince(firstLaunch) >= day
+            && (lastShown.map { now.timeIntervalSince($0) >= 7 * day } ?? true)
     }
 }

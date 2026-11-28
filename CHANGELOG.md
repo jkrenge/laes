@@ -2,6 +2,19 @@
 
 What changed in lães, newest first. The website shows the same list at [laesapp.com/changelog](https://laesapp.com/changelog/).
 
+## 1.0 (build 11), 28 November 2026
+
+- On the Mac, a ≈ in the menu bar opens Today: add a task (words like “tomorrow” or “on Friday” set the day), tick off what is overdue or due, and see the rest of the day’s meetings to scale, with the free time between them and a Join button. Settings › General has “Show in menu bar” and “Open at login”. lães now keeps syncing with no window open.
+- Ask lães, on Macs with Apple Intelligence: type a question in the search field and press Tab for a short answer from your tasks, notes and meetings; the items it mentions are links. It is written on your Mac; nothing is sent anywhere. Settings › Agent has its switch.
+- Meeting details have Prepare, which writes a briefing from the meeting's notes, earlier notes of the same meeting and related to-dos, and can save it as a note.
+- Plan My Day… in the Task menu (⇧⌘D) proposes time blocks for today's and overdue to-dos in your free time; adjust them and block the ones you want.
+- Today widgets for iPhone and iPad: three Home Screen sizes and the Lock Screen, with the meetings left today and the to-dos due. Tap one to open it. Private items stay out while they are hidden.
+- Siri, Spotlight and Shortcuts on Mac, iPhone and iPad: “Add a task to lães”, “What's next in lães”, “Complete a task in lães” and “Open lães”. Saying “lanes” works too.
+- Reminders for online meetings have a Join button.
+- Settings › AI Access is now Agent. It shows whether a tool has connected and lists what tools read and changed. A reminder to connect an agent appears at most once a week and can be switched off for good; the welcome screen has a Connect Your Agent button.
+- AI tools can now complete and reopen tasks, and get two ready-made prompts: plan my week and prepare a meeting.
+- Anonymous usage counts now include which agent tool or Siri action was used, never what it read or wrote.
+
 ## 1.0 (build 10), 28 November 2026
 
 - On iPad, Tasks and Notes follow the Mac: the lists sit on the screen's background, with the tasks, a task's details and the open note on cards beside them. Search is always above the lists. Tap an open task again to close its details.

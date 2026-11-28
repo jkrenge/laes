@@ -81,6 +81,9 @@ struct CalendarScreen: View {
         .onChange(of: leading) { _, day in
             if let day { store.show(day: day) }
         }
+        .onChange(of: store.openEvent, initial: true) {   // from a widget: scroll to its day, and its block opens it
+            if let event = store.events.first(where: { $0.id == store.openEvent }) { leading = Calendar.laes.startOfDay(for: event.start) }
+        }
         .id([store.firstHour, store.lastHour])
     }
 

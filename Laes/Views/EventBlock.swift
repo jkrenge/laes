@@ -172,6 +172,9 @@ struct EventDetails: View {
                 }
                 .buttonStyle(.bordered)
                 .help("A note linked to this meeting; you are reminded of it five minutes before")
+                #if os(macOS)
+                if AskModel.isOn { PrepSection(event: event) }
+                #endif
             }
             if let url = event.joinURL {
                 Link(destination: url) { Label("Join", systemImage: "video.fill").frame(maxWidth: .infinity) }

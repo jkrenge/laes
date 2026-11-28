@@ -1,15 +1,45 @@
 import Foundation
 import UserNotifications
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
-/// A notification five minutes before each meeting that has notes. Tapping it opens the first note.
+/// A notification five minutes before each meeting that has notes. Tapping it opens the first note; one with a
+/// meeting link has a Join button.
 final class NoteReminders: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NoteReminders()
     static let lead: TimeInterval = 5 * 60
+    nonisolated static let joinCategory = "meeting-join", joinAction = "join"
     var open: ((String) -> Void)?
 
     func start(open: @escaping (String) -> Void) {
         self.open = open
         UNUserNotificationCenter.current().delegate = self
+        // iOS opens a link only from the front, so there Join brings the app forward first; the Mac opens it from behind.
+        #if os(macOS)
+        let options: UNNotificationActionOptions = []
+        #else
+        let options: UNNotificationActionOptions = [.foreground]
+        #endif
+        UNUserNotificationCenter.current().setNotificationCategories([UNNotificationCategory(
+            identifier: Self.joinCategory, actions: [UNNotificationAction(identifier: Self.joinAction, title: "Join", options: options)],
+            intentIdentifiers: [])])
+    }
+
+    /// A meeting's reminder. Only web links are joined, as everywhere in the app.
+    static func content(for event: CalendarEvent, notes: [Note]) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = event.title
+        content.body = "Starts in 5 minutes. Your notes: " + notes.map(\.title).joined(separator: ", ")
+        content.sound = .default
+        content.userInfo = ["note": notes[0].name]
+        if let url = event.joinURL, url.scheme == "https" {
+            content.categoryIdentifier = joinCategory
+            content.userInfo["join"] = url.absoluteString
+        }
+        return content
     }
 
     /// The meetings that have notes, taken from the notes themselves: each knows its meeting's id, title and start, so
@@ -36,11 +66,7 @@ final class NoteReminders: NSObject, UNUserNotificationCenterDelegate {
             .sorted { $0.event.start < $1.event.start }.prefix(30)
         guard !upcoming.isEmpty, (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true else { return }
         for (event, notes) in upcoming {
-            let content = UNMutableNotificationContent()
-            content.title = event.title
-            content.body = "Starts in 5 minutes. Your notes: " + notes.map(\.title).joined(separator: ", ")
-            content.sound = .default
-            content.userInfo = ["note": notes[0].name]
+            let content = Self.content(for: event, notes: notes)
             let at = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: event.start.addingTimeInterval(-Self.lead))
             try? await center.add(UNNotificationRequest(identifier: event.id, content: content,
                                                         trigger: UNCalendarNotificationTrigger(dateMatching: at, repeats: false)))
@@ -54,7 +80,19 @@ final class NoteReminders: NSObject, UNUserNotificationCenterDelegate {
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let name = response.notification.request.content.userInfo["note"] as? String else { return }
+        let info = response.notification.request.content.userInfo
+        if response.actionIdentifier == Self.joinAction {
+            guard let link = info["join"] as? String, let url = URL(string: link), url.scheme == "https" else { return }
+            await MainActor.run {
+                #if os(macOS)
+                _ = NSWorkspace.shared.open(url)
+                #else
+                UIApplication.shared.open(url)
+                #endif
+            }
+            return
+        }
+        guard let name = info["note"] as? String else { return }
         await MainActor.run { open?(name) }
     }
 }
