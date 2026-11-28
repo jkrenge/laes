@@ -3,8 +3,8 @@ import SwiftUI
 /// Where the Tasks tab opens, set in Settings › General.
 enum TasksStart: String { case lists, dueNow }
 
-/// Views and lists. On iPhone tapping one pushes its tasks, and a task opens as a drawer. On iPad the lists,
-/// the chosen list's tasks and the chosen task's details sit side by side, a third of the width each.
+/// Views and lists. On iPhone tapping one pushes its tasks, and a task opens as a drawer. On iPad the lists sit
+/// on the screen's background, with the chosen list's tasks and the open task's details on cards beside them.
 struct TasksScreen: View {
     @Environment(AppStore.self) private var store
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -13,7 +13,6 @@ struct TasksScreen: View {
     @State private var path: [TaskSource] = []
     @State private var source: TaskSource?   // iPad: the open list
     @State private var task: TodoTask?   // iPad: the open task
-    @State private var visibility = NavigationSplitViewVisibility.all
     @AppStorage("tasksStart") private var start = TasksStart.lists
     @AppStorage("plannedFilter") private var planned = PlannedFilter.dueNow
     @State private var query = ""   // a search across every list, shown in place of the lists (iPhone) or the open one (iPad)
@@ -38,40 +37,45 @@ struct TasksScreen: View {
 
     private var columns: some View {
         GeometryReader { geo in
-            let third = geo.size.width / 3
-            NavigationSplitView(columnVisibility: $visibility) {
-                lists(List(selection: $source) { rows })
-                    .searchable(text: $query, placement: .sidebar, prompt: "Search tasks")
-                    .navigationSplitViewColumnWidth(third)
-                    .toolbar(removing: .sidebarToggle)   // the lists always stay
-            } content: {
-                Group {
-                    if isSearching {
-                        TaskSearchList(query: query, opened: $task)
-                    } else if source == .completed {
-                        CompletedTasksScreen()
-                    } else if let source {
-                        TaskListScreen(source: source, opened: $task).id(source)
-                    } else {
-                        Text("Select a list").foregroundStyle(Color.subtle)
-                    }
+            HStack(spacing: 12) {
+                VStack(spacing: 0) {
+                    SidebarSearch(prompt: "Search tasks", text: $query)
+                    lists(List { rows }.sidebarList())
                 }
-                .navigationSplitViewColumnWidth(third)
-            } detail: {
-                Group {
-                    // The stored task, so edits made in the details show in it.
-                    if let opened = task, let current = store.tasks.first(where: { $0.id == opened.id || $0.id == store.adopted[opened.id] }) {
-                        ScrollView { TaskDetails(task: current, close: { task = nil }).padding(20) }
-                            .id(opened.id)   // fresh state per task, as in the drawer
-                    } else {
-                        Text("Select a task").foregroundStyle(Color.subtle)
+                .frame(width: min(300, geo.size.width * 0.3))
+                VStack(spacing: 0) {
+                    HStack {
+                        Text(isSearching ? "Results" : source.map(store.title(of:)) ?? "Tasks")
+                            .font(.largeTitle.bold()).lineLimit(1).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if !isSearching, source != .completed { SortMenu().labelStyle(.iconOnly).font(.title3).frame(width: 44, height: 44) }
                     }
+                    .padding(.leading, 20)
+                    .padding(.trailing, 10)
+                    .padding(.top, 14)
+                    Group {
+                        if isSearching {
+                            TaskSearchList(query: query, opened: $task)
+                        } else if source == .completed {
+                            CompletedTasksScreen()
+                        } else if let source {
+                            TaskListScreen(source: source, opened: $task).id(source)
+                        }
+                    }
+                    .scrollContentBackground(.hidden)   // the card shows through
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .appToolbar()   // the eye at the top right, as in Calendar and Notes
+                .card()
+                // The stored task, so edits made in the details show in it.
+                if let opened = task, let current = store.tasks.first(where: { $0.id == opened.id || $0.id == store.adopted[opened.id] }) {
+                    ScrollView { TaskDetails(task: current, close: { task = nil }).padding([.horizontal, .bottom], 8) }
+                        .id(opened.id)   // fresh state per task, as in the drawer
+                        .frame(width: min(380, geo.size.width * 0.34))
+                        .card()
+                }
             }
-            .navigationSplitViewStyle(.balanced)
-            .onChange(of: visibility) { visibility = .all }   // iPadOS hides the first column on its own in some sizes
         }
+        .padScreen()
         .onChange(of: start, initial: true) {
             if start == .dueNow { (planned, source) = (.dueNow, .planned) } else if source == nil { source = .planned }
         }
@@ -99,9 +103,7 @@ struct TasksScreen: View {
         }
         Section("Lists") {
             ForEach(store.visibleLists.filter { !$0.isBuiltIn }) { list in
-                NavigationLink(value: TaskSource.list(list.id)) {
-                    Text(list.name).badge(store.tasks(in: .list(list.id)).count)
-                }
+                link(.list(list.id)) { Text(list.name) }
                 .swipeActions { ListActions(list: list, edit: $listEdit) }
             }
             .onMove { from, to in
@@ -111,18 +113,27 @@ struct TasksScreen: View {
                 showOrderNote = true
             }
             if showOrderNote { OrderNote(isShown: $showOrderNote) }
-            Button("New List", systemImage: "plus") { listEdit = .new }
+            Button("New List", systemImage: "plus") { listEdit = .new }.listRowSeparator(sizeClass == .regular ? .hidden : .automatic)
         }
     }
 
     private func row(_ name: String, _ icon: String, _ source: TaskSource) -> some View {
-        NavigationLink(value: source) {
-            Label(name, systemImage: icon).badge(store.tasks(in: source).count)
+        link(source) { Label { Text(name) } icon: { Image(systemName: icon).foregroundStyle(Color.brandText) } }
+    }
+
+    /// iPhone pushes the list; on iPad the row selects it, and it shows on the card beside the lists.
+    @ViewBuilder private func link(_ source: TaskSource, @ViewBuilder label: () -> some View) -> some View {
+        let count = store.tasks(in: source).count
+        if sizeClass == .regular {
+            SidebarRow(isSelected: self.source == source, badge: count, action: { self.source = source }, label: label)
+        } else {
+            NavigationLink(value: source) { label().badge(count) }
         }
     }
 }
 
-/// One view's or list's tasks. Tapping a task raises its details as a drawer from the bottom.
+/// One view's or list's tasks. Tapping a task raises its details as a drawer from the bottom; on iPad it opens
+/// them on a card beside the list, and a second tap closes that.
 struct TaskListScreen: View {
     @Environment(AppStore.self) private var store
     let source: TaskSource
@@ -143,33 +154,29 @@ struct TaskListScreen: View {
         let today = Calendar.laes.startOfDay(for: .now)
         let tasks = store.sortedTasks(in: source, planned: planned, now: .now, by: sort, addedLast: added)
         ScrollViewReader { proxy in
-            List {
+            List { Group {
                 if source == .planned {
                     filters.listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
                 }
                 // One flat list with the list's name in each row: sections per list cost too much space on a phone.
                 ForEach(tasks) { task in
                     TaskListRow(task: task, today: today, showsList: !isSingleList, isSelected: opened?.wrappedValue?.id == task.id) {
-                        if let opened { opened.wrappedValue = task } else { selected = task }
+                        if let opened { opened.wrappedValue = opened.wrappedValue?.id == task.id ? nil : task } else { selected = task }
                     }
                         .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
                 }
                 if tasks.isEmpty {
                     Text("Nothing here").foregroundStyle(Color.subtle).frame(maxWidth: .infinity).listRowSeparator(.hidden)
                 }
-            }
+            }.onCard(opened != nil) }
             .onChange(of: added) { _, ids in if let id = ids.last { withAnimation { proxy.scrollTo(id, anchor: .bottom) } } }
         }
         .listStyle(.plain)
         .navigationTitle(store.title(of: source))
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu("Sort", systemImage: "arrow.up.arrow.down") {
-                    Picker("Sort by", selection: $sort) {
-                        ForEach(TaskSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                }
-                if opened == nil {   // on iPad the eye sits over the details, at the top right
+            if opened == nil {   // iPad: sorting is beside the list's title on its card, the eye in the top row
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    SortMenu()
                     Button { store.showPrivate.toggle() } label: {
                         Label(store.showPrivate ? "Hide Private" : "Show Private", systemImage: store.showPrivate ? "eye" : "eye.slash")
                     }
@@ -252,6 +259,24 @@ struct TaskListScreen: View {
     }
 }
 
+private extension View {
+    /// iPad: a list's rows are see-through, so the card they sit on shows. Goes on the rows, inside the list.
+    func onCard(_ isOnCard: Bool) -> some View { listRowBackground(isOnCard ? Color.clear : nil) }
+}
+
+/// How the open list's tasks are ordered.
+struct SortMenu: View {
+    @AppStorage("taskSort") private var sort = TaskSort.list
+
+    var body: some View {
+        Menu("Sort", systemImage: "arrow.up.arrow.down") {
+            Picker("Sort by", selection: $sort) {
+                ForEach(TaskSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+        }
+    }
+}
+
 /// Open matches in every list, then completed ones. On iPad the tapped task opens beside it, else as a drawer.
 struct TaskSearchList: View {
     @Environment(AppStore.self) private var store
@@ -263,10 +288,10 @@ struct TaskSearchList: View {
         let today = Calendar.laes.startOfDay(for: .now)
         let open = searchTasks(store.visibleTasks, query)
         let done = searchTasks(store.visibleCompleted, query)
-        List {
+        List { Group {
             ForEach(open) { task in
                 TaskListRow(task: task, today: today, showsList: true, isSelected: opened?.wrappedValue?.id == task.id, query: query) {
-                    if let opened { opened.wrappedValue = task } else { selected = task }
+                    if let opened { opened.wrappedValue = opened.wrappedValue?.id == task.id ? nil : task } else { selected = task }
                 }
                 .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
             }
@@ -279,7 +304,7 @@ struct TaskSearchList: View {
                 Text(store.isLoadingCompleted ? "Searching…" : "No tasks match").foregroundStyle(Color.subtle)
                     .frame(maxWidth: .infinity).listRowSeparator(.hidden)
             }
-        }
+        }.onCard(opened != nil) }
         .listStyle(.plain)
         .task { await store.loadCompleted() }   // so done tasks are found too
         .sheet(item: $selected) { opened in
@@ -296,7 +321,7 @@ struct CompletedTasksScreen: View {
 
     var body: some View {
         let groups = completedGroups(store.visibleCompleted, now: .now)
-        List {
+        List { Group {
             ForEach(groups, id: \.title) { group in
                 Section(group.title) {
                     ForEach(group.tasks) { CompletedTaskRow(task: $0).listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)) }
@@ -312,7 +337,7 @@ struct CompletedTasksScreen: View {
                     Button("Show Older") { Task { await store.loadOlderCompleted() } }.listRowSeparator(.hidden)
                 }
             }
-        }
+        }.onCard(!showsEye) }
         .listStyle(.plain)
         .navigationTitle("Completed")
         .toolbar {

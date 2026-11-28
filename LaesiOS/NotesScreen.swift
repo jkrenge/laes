@@ -1,56 +1,73 @@
 import SwiftUI
 
-/// All notes with search. On iPhone tapping one pushes it; on iPad it opens beside the list.
+/// All notes with search. On iPhone tapping one pushes it; on iPad it opens on a card beside the list.
 struct NotesScreen: View {
     @Environment(AppStore.self) private var store
     @State private var query = ""
     @State private var selected: String?   // the open note's file name
-    @State private var columns = NavigationSplitViewVisibility.all
     @Environment(\.horizontalSizeClass) private var sizeClass
 
+    private var note: Note? { store.visibleNotes.first { $0.name == selected } }
+    private var placeholder: some View {
+        Text(selected == nil ? "Select a note" : "This note is hidden or was deleted").foregroundStyle(Color.subtle)
+    }
+
     var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
+        Group { if sizeClass == .regular { pad } else { phone } }
+            .onChange(of: store.openNote, initial: true) {
+                guard let name = store.openNote else { return }
+                (selected, store.openNote) = (name, nil)
+            }
+    }
+
+    private var phone: some View {
+        NavigationSplitView {
             Group {
-                if !store.notesReady {
-                    NotesIntro()
-                } else {
-                    List(selection: $selected) {
-                        if let error = store.notesError {
-                            Text(error).font(.footnote).foregroundStyle(Color.overdue)
-                        }
-                        ForEach(store.noteRows(matching: query)) { hit in
-                            NoteRow(hit: hit).tag(hit.note.name)
-                        }
-                        Button("New Note", systemImage: "plus") { selected = store.addNote().name }
-                    }
-                    .searchable(text: $query, prompt: "Search notes")
-                    .refreshable { await store.refresh() }
-                }
+                if store.notesReady { list.searchable(text: $query, prompt: "Search notes") } else { NotesIntro() }
             }
             .navigationTitle("Notes")
-            .toolbar(removing: .sidebarToggle)   // iPad: the list always stays
-            .modifier(AppToolbarIf(sizeClass != .regular))
+            .appToolbar()
         } detail: {
-            if let note = store.visibleNotes.first(where: { $0.name == selected }) {
-                NoteEditor(note: note).id(note.name).navigationBarTitleDisplayMode(.inline)   // brings the app's buttons on iPad
-            } else {
-                Text(selected == nil ? "Select a note" : "This note is hidden or was deleted").foregroundStyle(Color.subtle)
-                    .modifier(AppToolbarIf(sizeClass == .regular))   // iPad: the eye at the top right, as in Calendar and Tasks
-            }
-        }
-        .navigationSplitViewStyle(.balanced)
-        .onChange(of: store.openNote, initial: true) {
-            guard let name = store.openNote else { return }
-            (selected, store.openNote) = (name, nil)
+            if let note { NoteEditor(note: note).id(note.name).navigationBarTitleDisplayMode(.inline) } else { placeholder }
         }
     }
-}
 
-/// The app toolbar only where asked: over the list on iPhone, over the open note on iPad.
-private struct AppToolbarIf: ViewModifier {
-    let shown: Bool
-    init(_ shown: Bool) { self.shown = shown }
-    func body(content: Content) -> some View {
-        if shown { content.appToolbar() } else { content }
+    private var pad: some View {
+        GeometryReader { geo in
+            if store.notesReady {
+                HStack(spacing: 12) {
+                    VStack(spacing: 0) {
+                        SidebarSearch(prompt: "Search notes", text: $query)
+                        list.sidebarList()
+                    }
+                    .frame(width: min(300, geo.size.width * 0.3))
+                    Group {
+                        if let note { NoteEditor(note: note).id(note.name) } else { placeholder.frame(maxWidth: .infinity, maxHeight: .infinity) }
+                    }
+                    .card()
+                }
+            } else {
+                NotesIntro()
+            }
+        }
+        .padScreen()
+    }
+
+    private var list: some View {
+        List(selection: $selected) {
+            if let error = store.notesError {
+                Text(error).font(.footnote).foregroundStyle(Color.overdue)
+            }
+            ForEach(store.noteRows(matching: query)) { hit in
+                if sizeClass == .regular {
+                    SidebarRow(isSelected: selected == hit.note.name, action: { selected = hit.note.name }) { NoteRow(hit: hit) }
+                } else {
+                    NoteRow(hit: hit).tag(hit.note.name)
+                }
+            }
+            Button("New Note", systemImage: "plus") { selected = store.addNote().name }
+                .listRowSeparator(sizeClass == .regular ? .hidden : .automatic)
+        }
+        .refreshable { await store.refresh() }
     }
 }

@@ -217,9 +217,19 @@ struct NoteEditor: View {
         .onChange(of: isFocused) { _, focused in
             if !focused, isEditing, menu == nil { finish() }   // keyboard hidden: back to the formatted note
         }
+        .overlay(alignment: .topTrailing) {
+            if sizeClass == .regular {   // iPad: the note's buttons on its card, beside the title
+                HStack(spacing: 22) { controls }
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: 18))
+                    .padding(.horizontal, 16)
+                    .frame(height: 44)
+                    .glassCapsule()
+                    .padding(12)
+            }
+        }
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) { controls }
-            if sizeClass == .regular { AppToolbarItems() }   // iPad: settings and the eye after the note's buttons, the eye last
+            if sizeClass != .regular { ToolbarItemGroup(placement: .topBarTrailing) { controls } }
         }
         // iPhone: room for the note, and nothing under the formatting bar. iPad: the bar is on top, out of the way.
         .toolbar(sizeClass == .regular ? .automatic : .hidden, for: .tabBar)

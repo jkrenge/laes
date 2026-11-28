@@ -246,6 +246,12 @@ struct EntryField: UIViewRepresentable {
 }
 
 extension View {
+    /// iPad: a tinted card on the white screen, as Tasks' list and details and the open note use.
+    func card() -> some View {
+        background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
     /// Floating glass like the tab bar.
     @ViewBuilder func glassCapsule() -> some View {
         if #available(iOS 26, *) {

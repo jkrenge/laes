@@ -12,6 +12,7 @@ struct CalendarScreen: View {
     static let gutter: CGFloat = 34
     static let hourHeight: CGFloat = 40   // on iPhone; iPad fits the hours to the screen, at least `minHourHeight`
     static let minHourHeight: CGFloat = 16
+    static let landscapeHourHeight: CGFloat = 20   // iPad on its side: a little taller than fits, so the page scrolls
     static let headerHeight: CGFloat = 34
     static let allDayHeight: CGFloat = 44
     static var hours: Int { DayHours.lastHour - DayHours.firstHour }
@@ -27,7 +28,7 @@ struct CalendarScreen: View {
                 let todo = (todoHeight(from: first, now: context.date),
                             todoHeight(from: Calendar.laes.date(byAdding: .day, value: 7, to: first)!, now: context.date))
                 let fixed = 2 * (Self.headerHeight + Self.allDayHeight + 3) + todo.0 + todo.1 + 2
-                let hour = wide ? max(Self.minHourHeight, floor((geo.size.height - fixed) / CGFloat(2 * Self.hours))) : Self.hourHeight
+                let hour = wide ? max(geo.size.width > geo.size.height ? Self.landscapeHourHeight : Self.minHourHeight, floor((geo.size.height - fixed) / CGFloat(2 * Self.hours))) : Self.hourHeight
                 ScrollView(.vertical) {
                     HStack(alignment: .top, spacing: 0) {
                         VStack(spacing: 0) {
