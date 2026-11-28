@@ -14,7 +14,7 @@ settings:
     CODE_SIGN_STYLE: Manual
     GENERATE_INFOPLIST_FILE: YES
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "10"
+    CURRENT_PROJECT_VERSION: "11"
 packages:
   # Crash reports, usage counts and feedback, sent to lães's own Cloudflare Worker.
   BoringKit:
@@ -43,6 +43,14 @@ targets:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
         com.apple.security.network.server: true
+    info:
+      path: Laes/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        INAlternativeAppNames:   # Siri: "lães" is said "lanes"
+          - INAlternativeAppName: lanes
+          - INAlternativeAppName: laes
     scheme:
       testTargets: [LaesTests]
   LaesiOS:
@@ -52,10 +60,16 @@ targets:
     sources:
       # The Mac app's code minus its window shell; LaesiOS holds the touch screens.
       - path: Laes
-        excludes: [LaesApp.swift, MCPServer.swift, Assets.xcassets, Views/ContentView.swift, Views/WelcomeView.swift, Laes.entitlements, container-migration.plist]
+        excludes: [LaesApp.swift, MCPServer.swift, Assets.xcassets, Views/ContentView.swift, Views/WelcomeView.swift, Laes.entitlements, Info.plist, container-migration.plist]
       - LaesiOS
     dependencies:
       - package: BoringKit
+      - target: LaesWidgets
+    # Shared with the widgets: the app writes today.json there.
+    entitlements:
+      path: LaesiOS/LaesiOS.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.laes.Laes]
     info:
       path: LaesiOS/Info.plist
       properties:
@@ -66,6 +80,12 @@ targets:
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: [app.laes.Laes.refresh]
         ITSAppUsesNonExemptEncryption: false   # only Apple's HTTPS, so uploads skip the export-compliance question
+        INAlternativeAppNames:   # Siri: "lães" is said "lanes"
+          - INAlternativeAppName: lanes
+          - INAlternativeAppName: laes
+        CFBundleURLTypes:   # laes://calendar, laes://task/<id>…, from the widgets
+          - CFBundleURLName: app.laes.Laes
+            CFBundleURLSchemes: [laes]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.laes.Laes
@@ -79,6 +99,34 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+  # Read-only Today widgets for the Home Screen and Lock Screen, fed by the app's today.json in the App Group.
+  LaesWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - LaesWidgets
+      - Laes/TodaySnapshot.swift
+      - Laes/Models.swift
+    entitlements:
+      path: LaesWidgets/LaesWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.laes.Laes]
+    info:
+      path: LaesWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: lães
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.laes.Laes.widgets
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated   # WidgetKit calls the timeline provider off the main actor
+        INFOPLIST_KEY_CFBundleDisplayName: "lães"
   LaesTests:
     type: bundle.unit-test
     platform: macOS

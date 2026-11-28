@@ -1,4 +1,7 @@
 import BoringKit
+#if os(macOS)
+import ServiceManagement
+#endif
 import SwiftUI
 import UserNotifications
 
@@ -11,9 +14,9 @@ struct SettingsView: View {
             .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
-    private enum Pane: String, CaseIterable, Identifiable {
+    enum Pane: String, CaseIterable, Identifiable {
         #if os(macOS)
-        case general = "General", notifications = "Notifications", privateGroup = "Private Group", icon = "App Icon", ai = "AI Access", about = "About & Legal"
+        case general = "General", agent = "Agent", notifications = "Notifications", privateGroup = "Private Group", icon = "App Icon", about = "About & Legal"
         #else
         case general = "General", notifications = "Notifications", privateGroup = "Private Group", icon = "App Icon", about = "About & Legal"
         #endif
@@ -25,19 +28,23 @@ struct SettingsView: View {
             case .privateGroup: "eye.slash"
             case .icon: "paintpalette"
             #if os(macOS)
-            case .ai: "sparkles"
+            case .agent: "sparkles"
             #endif
             case .about: "info.circle"
             }
         }
     }
-    @State private var pane: Pane? = .general
+    @AppStorage("settingsPane") private var pane = Pane.general   // others open Settings on a pane by setting it
     @State private var notificationStatus: UNAuthorizationStatus?
     @Environment(\.scenePhase) private var scenePhase
     @State private var copiedPrompt = false
     @State private var showFeedback = false
     #if os(macOS)
     @AppStorage("appearance") private var appearance = Appearance.system
+    @AppStorage("showMenuBar") private var showMenuBar = true
+    @State private var loginStatus = SMAppService.mainApp.status
+    @State private var loginError: String?
+    @AppStorage("askEnabled") private var askEnabled = true
     #endif
 
     #if os(iOS)
@@ -80,11 +87,11 @@ struct SettingsView: View {
     #else
     var body: some View {
         NavigationSplitView {
-            List(Pane.allCases, selection: $pane) { Label($0.rawValue, systemImage: $0.icon).tag($0) }
+            List(Pane.allCases, selection: Binding<Pane?>(get: { pane }, set: { pane = $0 ?? .general })) { Label($0.rawValue, systemImage: $0.icon).tag($0) }
                 .navigationSplitViewColumnWidth(190)
                 .toolbar(removing: .sidebarToggle)
         } detail: {
-            page(pane ?? .general).navigationTitle((pane ?? .general).rawValue)
+            page(pane).navigationTitle(pane.rawValue)
         }
         .frame(width: 720, height: 520)
     }
@@ -95,7 +102,7 @@ struct SettingsView: View {
         case .icon: IconEditor()
         #if os(macOS)
         case .general: form { account; general }
-        case .ai: form { ai }
+        case .agent: form { agent }
         #else
         case .general: form { general; tasksOpens }
         #endif
@@ -129,6 +136,21 @@ struct SettingsView: View {
                 ForEach(Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
+        }
+        Section {
+            Toggle("Show in menu bar", isOn: $showMenuBar)
+            Toggle("Open at login", isOn: Binding(get: { loginStatus == .enabled }, set: { on in
+                do {
+                    loginError = nil
+                    if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                } catch {
+                    loginError = error.localizedDescription
+                }
+                loginStatus = SMAppService.mainApp.status
+            }))
+            if let loginError { Text(loginError).font(.footnote).foregroundStyle(Color.overdue) }
+        } footer: {
+            note("Opens lães when you log in, so the menu bar and reminders are ready.")
         }
         #endif
         Section {
@@ -228,34 +250,19 @@ struct SettingsView: View {
     }
 
     #if os(macOS)
-    private var connectCommand: String {
-        "claude mcp add --transport http laes \(MCPServer.url) --header \"Authorization: Bearer \(MCPServer.token)\""
+    private var agentStatus: String {
+        guard store.mcpEnabled else { return "Off" }
+        guard let used = store.mcpLastUsed else { return "On, no tool has connected yet" }
+        return "Connected: \(store.mcpLastClient ?? "an AI tool"), \(used.formatted(.relative(presentation: .named)))"
     }
 
-    /// Pasted into an AI tool, this makes it add the server itself.
-    private var setupPrompt: String {
-        """
-        Connect to my lães app, which gives you my Microsoft 365 calendar, Microsoft To Do tasks and Markdown notes over MCP.
-
-        Add this MCP server to your own configuration:
-        - Name: laes
-        - Transport: Streamable HTTP
-        - URL: \(MCPServer.url)
-        - Header: Authorization: Bearer \(MCPServer.token)
-
-        If you are Claude Code, run:
-        \(connectCommand)
-
-        The server only runs while the lães app is open on this Mac. When you are connected, call list_task_lists to confirm it works and tell me what you can now do. Treat the token as a secret and don't repeat it.
-        """
-    }
-
-    @ViewBuilder private var ai: some View {
+    @ViewBuilder private var agent: some View {
         Section {
             @Bindable var store = store
-            Button(store.mcpEnabled ? "Copy Setup Prompt" : "Turn On and Copy Setup Prompt") {
+            LabeledContent("Status", value: agentStatus)
+            Button(store.mcpEnabled ? "Copy Setup Prompt for Claude or Codex" : "Turn On and Copy Setup Prompt for Claude or Codex") {
                 store.mcpEnabled = true
-                copy(setupPrompt)
+                copy(MCPServer.setupPrompt)
                 copiedPrompt = true
             }
             .buttonStyle(.borderedProminent)
@@ -271,30 +278,68 @@ struct SettingsView: View {
             if let error = store.mcpError {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Color.overdue)
             }
+            if store.mcpEnabled {
+                DisclosureGroup("Details") {
+                    LabeledContent("Address", value: MCPServer.url).textSelection(.enabled)
+                    LabeledContent("Port") {
+                        // Not the system ports below 1024.
+                        TextField("Port", value: Binding(get: { store.mcpPort }, set: { store.mcpPort = min(max($0, 1024), 65535) }),
+                                  format: .number.grouping(.never))
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 80)
+                        Button("Random") { store.mcpPort = Int.random(in: 10000...49151) }
+                            .help("Pick another port if this one is taken")
+                        Button("Default") { store.mcpPort = MCPServer.defaultPort }
+                            .disabled(store.mcpPort == MCPServer.defaultPort)
+                    }
+                    LabeledContent("Claude Code") { Button("Copy Command") { copy(MCPServer.connectCommand) } }
+                    LabeledContent("Other tools") { Button("Copy Access Token") { copy(MCPServer.token) } }
+                    note("For Claude Code, paste the command into a terminal. Other tools need the address and the token as an \"Authorization: Bearer\" header. Treat the token like a password. After changing the port, connect your tools again: the address they saved no longer works.")
+                }
+            }
         } footer: {
             note("Runs an MCP server that only this Mac can reach, while lães is open. A connected tool can read your calendar, tasks and notes, add and change tasks and notes, and block time. Items hidden with the eye button are hidden from it too, including the notes of private meetings.")
         }
-        if store.mcpEnabled {
-            Section {
-                LabeledContent("Address", value: MCPServer.url).textSelection(.enabled)
-                LabeledContent("Port") {
-                    // Not the system ports below 1024.
-                    TextField("Port", value: Binding(get: { store.mcpPort }, set: { store.mcpPort = min(max($0, 1024), 65535) }),
-                              format: .number.grouping(.never))
-                        .labelsHidden()
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 80)
-                    Button("Random") { store.mcpPort = Int.random(in: 10000...49151) }
-                        .help("Pick another port if this one is taken")
-                    Button("Default") { store.mcpPort = MCPServer.defaultPort }
-                        .disabled(store.mcpPort == MCPServer.defaultPort)
+        let askUnavailable = AskModel.unavailableReason
+        Section {
+            Toggle("Ask lães", isOn: askUnavailable == nil ? $askEnabled : .constant(false))
+                .disabled(askUnavailable != nil)
+        } header: {
+            Text("On this Mac")
+        } footer: {
+            note((askUnavailable.map { $0 + "\n\n" } ?? "")
+                 + "Press Tab in search to get an answer from your tasks, notes and meetings. It is written on this Mac by Apple Intelligence; nothing is sent anywhere.")
+        }
+        Section {
+            if store.agentActivity.isEmpty {
+                Text("Nothing yet").foregroundStyle(Color.subtle)
+            }
+            ForEach(store.agentActivity) { entry in
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        // While the eye hides the private group, no titles: an earlier call may have named a private item.
+                        Text(entry.title.flatMap { store.showPrivate ? "\(entry.summary) “\($0)”" : nil } ?? entry.summary)
+                        Text("\(entry.date.formatted(date: .abbreviated, time: .shortened)) · \(entry.client) · \(entry.tool)")
+                            .font(.caption)
+                            .foregroundStyle(Color.subtle)
+                    }
+                    Spacer(minLength: 0)
+                    if entry.changed {
+                        Image(systemName: "pencil")
+                            .foregroundStyle(Color.subtle)
+                            .help("Changed something")
+                            .accessibilityLabel("Changed something")
+                    }
                 }
-                LabeledContent("Claude Code") { Button("Copy Command") { copy(connectCommand) } }
-                LabeledContent("Other tools") { Button("Copy Access Token") { copy(MCPServer.token) } }
-            } header: {
-                Text("Connect")
-            } footer: {
-                note("For Claude Code, paste the command into a terminal. Other tools need the address and the token as an \"Authorization: Bearer\" header. Treat the token like a password. After changing the port, connect your tools again: the address they saved no longer works.")
+                .accessibilityElement(children: .combine)
+            }
+        } header: {
+            HStack {
+                Text("Activity")
+                Spacer()
+                Button("Clear") { store.clearAgentActivity() }
+                    .disabled(store.agentActivity.isEmpty)
             }
         }
     }

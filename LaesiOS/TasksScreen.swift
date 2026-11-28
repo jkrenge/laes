@@ -16,11 +16,18 @@ struct TasksScreen: View {
     @AppStorage("tasksStart") private var start = TasksStart.lists
     @AppStorage("plannedFilter") private var planned = PlannedFilter.dueNow
     @State private var query = ""   // a search across every list, shown in place of the lists (iPhone) or the open one (iPad)
+    @State private var linked: TodoTask?   // iPhone: a task a widget opened, in a drawer
 
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
-        if sizeClass == .regular { columns } else { stack }
+        Group { if sizeClass == .regular { columns } else { stack } }
+            .onChange(of: store.openTask, initial: true) {   // from a widget
+                guard let id = store.openTask else { return }
+                store.openTask = nil
+                guard let found = store.visibleTasks.first(where: { $0.id == id }) else { return }
+                if sizeClass == .regular { task = found } else { linked = found }
+            }
     }
 
     private var stack: some View {
@@ -32,6 +39,10 @@ struct TasksScreen: View {
         }
         .onChange(of: start, initial: true) {
             if start == .dueNow { (planned, path) = (.dueNow, [.planned]) } else { path = [] }
+        }
+        .sheet(item: $linked) { opened in
+            let task = store.tasks.first { $0.id == opened.id || $0.id == store.adopted[opened.id] } ?? opened
+            TaskDetails(task: task, close: { linked = nil }).id(opened.id)
         }
     }
 

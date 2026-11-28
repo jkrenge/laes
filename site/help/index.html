@@ -50,6 +50,7 @@
       <li><a href="#private">Private group</a></li>
       <li><a href="#settings">Settings</a></li>
       <li><a href="#app-icon">App icon</a></li>
+      <li><a href="#today">Today, Ask and Siri</a></li>
       <li><a href="#ai">Connect an AI tool</a></li>
       <li><a href="#sync">Sync and offline</a></li>
       <li><a href="#troubleshooting">Troubleshooting</a></li>
@@ -216,8 +217,8 @@
       <dd>The calendar categories and task lists the eye hides. See <a href="#private">Private group</a>.</dd>
       <dt>App Icon</dt>
       <dd>Arrange the stickers on the app icon. See <a href="#app-icon">App icon</a>.</dd>
-      <dt>AI Access <span class="tag">Mac</span></dt>
-      <dd>Lets AI tools on your Mac connect. See <a href="#ai">Connect an AI tool</a>.</dd>
+      <dt>Agent <span class="tag">Mac</span></dt>
+      <dd>Lets AI tools on your Mac connect, shows whether one has, and lists what they did. See <a href="#ai">Connect an AI tool</a>.</dd>
       <dt>About &amp; Legal</dt>
       <dd>The version, what happens to your data, third-party software and trademarks. See <a href="#privacy">Privacy and your data</a>.</dd>
     </dl>
@@ -244,11 +245,24 @@
     </ul>
   </section>
 
+  <section id="today" aria-labelledby="today-title">
+    <h2 id="today-title">Today, Ask and Siri</h2>
+    <h3>Menu bar <span class="tag">Mac</span></h3>
+    <p>The ≈ in the menu bar opens Today: a field to add a task, the to-dos that are overdue or due today, and the rest of the day’s meetings drawn to scale, with the free time between them (“45 min free”) and Join for online meetings. Click a to-do or meeting to open it in lães. Switch it off, or have lães open at login, in Settings › General.</p>
+    <h3>Ask lães <span class="tag">Mac</span></h3>
+    <p>Type a question in the search field and press Tab. lães answers from your tasks, notes and meetings; click an item it mentions to open it. The items are also listed below the answer, where ↓, ↑ and Return open them and Esc goes back to the results. The answer is written on your Mac by Apple Intelligence, so it needs macOS 26 or later with Apple Intelligence turned on. Hidden private items are left out. Its switch is in Settings › Agent, under On this Mac.</p>
+    <p>With Ask on, a meeting's details have Prepare, which writes a short briefing from its notes and related to-dos. Plan My Day… in the Task menu (⇧⌘D) proposes time blocks for today's to-dos in your free time; it works without Apple Intelligence too, with 30 minutes per to-do.</p>
+    <h3>Widgets <span class="tag">iPhone and iPad</span></h3>
+    <p>Add the Today widget to your Home Screen or Lock Screen to see the meetings left today and the to-dos due. Tap a row to open it. The widgets show what lães last synced and say so when that is more than two hours old; private items stay out while the eye is closed.</p>
+    <h3>Siri and Shortcuts</h3>
+    <p>Say “Add a task to lães”, “What’s next in lães”, “Complete a task in lães” or “Open lães”. The same actions are in Spotlight and the Shortcuts app.</p>
+  </section>
+
   <section id="ai" aria-labelledby="ai-title">
     <h2 id="ai-title">Connect an AI tool <span class="tag">Mac</span></h2>
     <p>lães can run an MCP server so an AI assistant on your Mac, such as Claude Code, can read your calendar, tasks and notes, add and change tasks and notes, and block time. It is off until you turn it on.</p>
     <ol>
-      <li>Open Settings › AI Access and click <em>Turn On and Copy Setup Prompt</em>.</li>
+      <li>Open Settings › Agent and click <em>Turn On and Copy Setup Prompt for Claude or Codex</em>.</li>
       <li>Paste the prompt into your AI tool. It adds the server to its own configuration and checks that it works.</li>
     </ol>
     <p>To set it up by hand, the Connect section shows the address and has buttons to copy the Claude Code command or the access token. For Claude Code, paste the command into a terminal. It looks like this, with your own token:</p>
@@ -260,7 +274,8 @@
       <li>The server only runs while lães is open, and only this Mac can reach it.</li>
       <li>The port is 52637 unless you change it. Random picks another if that one is taken; Default goes back. After changing the port, connect your tools again: the address they saved no longer works.</li>
       <li>Items hidden with the eye button are hidden from the AI tool too, including the notes of private meetings.</li>
-      <li>The tools it offers: list_events, get_event, create_event, list_task_lists, list_tasks, get_task, create_task, update_task, list_notes, search_notes, get_note, create_note, update_note and sync.</li>
+      <li>The tools it offers: list_events, get_event, create_event, list_task_lists, list_tasks, get_task, create_task, update_task, list_notes, search_notes, get_note, create_note, update_note, complete_task, reopen_task and sync, plus the prompts plan_my_week and prepare_meeting.</li>
+      <li>Activity, in Settings › Agent, lists the last 200 things a tool read or changed. Clear empties it.</li>
       <li>For example, ask it to prepare you for a meeting: it finds the meeting by words from its title, place or people, writes a note linked to it, and five minutes before the meeting lães shows you that note.</li>
     </ul>
   </section>
@@ -298,8 +313,8 @@
     <details>
       <summary>My AI tool can't connect</summary>
       <ul>
-        <li>lães has to be open on the Mac, with <em>Let AI tools on this Mac connect</em> switched on in Settings › AI Access.</li>
-        <li>If AI Access shows an error, another app may be using the port. Click Random, then connect your tool again, since its saved address has changed.</li>
+        <li>lães has to be open on the Mac, with <em>Let AI tools on this Mac connect</em> switched on in Settings › Agent.</li>
+        <li>If Agent shows an error, another app may be using the port. Click Random, then connect your tool again, since its saved address has changed.</li>
         <li>Copy the setup prompt or the command again, so the address and token are current.</li>
       </ul>
     </details>

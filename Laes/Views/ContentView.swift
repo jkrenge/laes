@@ -10,6 +10,11 @@ struct ContentView: View {
     @State private var commandHeld = false   // held a moment: the toolbar shows its shortcuts
     @State private var holdMonitor: Any?
     @State private var search = SearchModel()
+    @AppStorage("agentReminderNever") private var reminderNever = false
+    @State private var showReminder = false
+    @State private var showPlan = false
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var searchFirst: SearchResults.Kind { mode == .tasks ? .tasks : mode == .notes ? .notes : .meetings }
 
     private var secondWeek: Date { Calendar.laes.date(byAdding: .day, value: 7, to: store.weekStart)! }
@@ -46,6 +51,13 @@ struct ContentView: View {
                     page(.notes) { NotesView(isShown: mode == .notes) }
                 }
                 .overlay { SearchPanel(model: search, first: searchFirst, now: context.date, open: open) }
+                .overlay(alignment: .bottomTrailing) {
+                    if showReminder {
+                        agentReminder
+                            .padding(20)
+                            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
             }
             .background { Color.canvas.ignoresSafeArea() }   // one background, under the toolbar too
             .id([store.firstWeekday, store.firstHour, store.lastHour])   // the rows read these from defaults
@@ -59,6 +71,9 @@ struct ContentView: View {
         .onChange(of: store.openNote, initial: true) {
             if store.openNote != nil { mode = .notes }   // NotesView then selects it
         }
+        // From the menu bar panel. The new value: the view that opens it may have cleared it already.
+        .onChange(of: store.openTask, initial: true) { _, id in if id != nil { mode = .tasks } }
+        .onChange(of: store.openEvent, initial: true) { _, id in if id != nil { mode = .weeks } }
         .onChange(of: mode, initial: true) {
             opened.insert(mode)
             NSApp.keyWindow?.makeFirstResponder(nil)   // typing never goes on in a view that was just hidden
@@ -93,6 +108,9 @@ struct ContentView: View {
         .onDisappear { holdMonitor.map(NSEvent.removeMonitor); holdMonitor = nil }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in commandHeld = false }
         .sheet(isPresented: $showWelcome) { WelcomeView() }
+        .sheet(isPresented: $showPlan) { PlanSheet() }
+        .focusedSceneValue(\.planDay, $showPlan)
+        .task(id: [showWelcome, store.isSignedIn]) { await remindOfAgentIfDue() }
         #if DEBUG
         .task { await switchViewsIfAsked() }
         #endif
@@ -290,6 +308,68 @@ struct ContentView: View {
                 .allowsHitTesting(shown)
                 .accessibilityHidden(!shown)
         }
+    }
+
+    /// A few seconds after the window settles, at most weekly, until an agent has connected.
+    private func remindOfAgentIfDue() async {
+        guard !showWelcome else { return showReminder = false }
+        try? await Task.sleep(for: .seconds(3))
+        let defaults = UserDefaults.standard
+        guard !Task.isCancelled, !showReminder,
+              AgentReminder.shouldShow(now: .now, firstLaunch: defaults.object(forKey: "firstLaunch") as? Date ?? .now,
+                                       lastShown: defaults.object(forKey: "agentReminderShown") as? Date, never: reminderNever,
+                                       enabled: store.mcpEnabled, lastUsed: store.mcpLastUsed, signedIn: store.isSignedIn) else { return }
+        defaults.set(Date.now, forKey: "agentReminderShown")
+        withAnimation(.easeOut(duration: 0.25)) { showReminder = true }
+    }
+
+    private func hideReminder() {
+        withAnimation(.easeOut(duration: 0.2)) { showReminder = false }
+    }
+
+    private var agentReminder: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Connect your agent").font(.headline)
+                Spacer(minLength: 0)
+                Button(action: hideReminder) { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless)
+                    .help("Not now")
+                    .accessibilityLabel("Close")
+            }
+            Text("lães can hand your calendar, tasks and notes to Claude Code and other tools on this Mac.")
+                .font(.callout)
+                .foregroundStyle(Color.subtle)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button(store.mcpEnabled ? "Finish Setup" : "Set Up") {
+                    UserDefaults.standard.set(SettingsView.Pane.agent.rawValue, forKey: "settingsPane")
+                    openSettings()
+                    hideReminder()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.brand)
+                Button("Not Now", action: hideReminder)
+                Menu {
+                    Button("Don't Show Again") {
+                        reminderNever = true
+                        hideReminder()
+                    }
+                } label: {
+                    Image(systemName: "chevron.down")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("More")
+            }
+            .padding(.top, 4)
+        }
+        .padding(16)
+        .frame(width: 320)
+        .background(Color.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
+        .accessibilityElement(children: .contain)
     }
 
     private func errorBar(_ message: String) -> some View {

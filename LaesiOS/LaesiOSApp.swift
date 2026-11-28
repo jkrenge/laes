@@ -27,6 +27,7 @@ struct LaesiOSApp: App {
         .backgroundTask(.appRefresh(Self.refreshTask)) {
             await Self.scheduleRefresh()   // each request runs once, so ask for the next one first
             await store.refresh()
+            await store.writeToday()   // now, not after the usual pause: iOS may suspend the app any moment
         }
     }
 
@@ -55,6 +56,21 @@ struct RootView: View {
         }
         .onChange(of: store.openNote, initial: true) {
             if store.openNote != nil { tab = 2 }   // NotesScreen then opens it
+        }
+        .onChange(of: store.openTab, initial: true) { _, open in   // from the Open lães shortcut
+            if let open { (tab, store.openTab) = (open, nil) }
+        }
+        // From the widgets. The screens open the item; one not loaded here just shows its tab.
+        .onOpenURL { url in
+            switch DeepLink(url) {
+            case .calendar: tab = 0
+            case .tasks: tab = 1
+            case .task(let id): (tab, store.openTask) = (1, id)
+            case .event(let id):
+                tab = 0
+                if let event = store.visibleEvents.first(where: { $0.id == id }) { store.show(event: event) }
+            case nil: break
+            }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if let message = store.errorMessage { errorBar(message) }

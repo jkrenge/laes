@@ -3,10 +3,14 @@ import SwiftUI
 
 @main
 struct LaesApp: App {
-    @State private var store = AppStore()
+    @State private var store: AppStore
+    @AppStorage("showMenuBar") private var showMenuBar = true
 
     init() {
         Reporting.start()
+        let store = AppStore()
+        _store = State(initialValue: store)
+        Task { await Self.sync(store) }
         #if DEBUG
         // Launched in the background, macOS sometimes restores the app with no window; open one for the shot or demo.
         guard ProcessInfo.processInfo.arguments.contains("-shot") || ProcessInfo.processInfo.arguments.contains("-demo") else { return }
@@ -21,7 +25,7 @@ struct LaesApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "main") {
             ContentView()
                 .environment(store)
                 .updatePrompt()   // a newer version on the Mac App Store
@@ -36,17 +40,12 @@ struct LaesApp: App {
                     try? await Task.sleep(for: .seconds(6))   // signed in, cache loaded, server listening
                     await MCPServer.check(store)
                 }
-                #endif
                 .task {
-                    #if DEBUG
-                    if ProcessInfo.processInfo.arguments.contains("-benchViews") { return }   // measure switching, not syncing
-                    #endif
-                    // Background sync every 5 minutes while the window is open.
-                    while !Task.isCancelled {
-                        await store.refresh()
-                        try? await Task.sleep(for: .seconds(300))
-                    }
+                    guard ProcessInfo.processInfo.arguments.contains("-askCheck") else { return }   // with -demo: the sample data
+                    try? await Task.sleep(for: .seconds(3))
+                    await AskModel.check(store)
                 }
+                #endif
         }
         .defaultSize(width: 1440, height: 960)
 
@@ -62,6 +61,22 @@ struct LaesApp: App {
 
         Settings {
             SettingsView().environment(store)
+        }
+
+        MenuBarExtra("lães today", image: "MenuBarIcon", isInserted: $showMenuBar) {
+            TodayPanel().environment(store)
+        }
+        .menuBarExtraStyle(.window)
+    }
+
+    /// Background sync every 5 minutes for as long as the app runs, windows or not. Started once, from init.
+    private static func sync(_ store: AppStore) async {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-benchViews") { return }   // measure switching, not syncing
+        #endif
+        while !Task.isCancelled {
+            await store.refresh()
+            try? await Task.sleep(for: .seconds(300))
         }
     }
 
@@ -87,5 +102,12 @@ struct LaesApp: App {
 /// The Task menu acts on the task selected in the task list.
 private struct TaskMenu: View {
     @FocusedValue(\.selectedTask) private var task
-    var body: some View { TaskActions(task: task) }
+    @FocusedValue(\.planDay) private var planDay
+    var body: some View {
+        TaskActions(task: task)
+        Divider()
+        Button("Plan My Day…") { planDay?.wrappedValue = true }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
+            .disabled(planDay == nil)
+    }
 }

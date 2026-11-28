@@ -5,6 +5,7 @@ import SwiftUI
 struct WelcomeView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @State private var copiedPrompt = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,8 +29,29 @@ struct WelcomeView: View {
                       "Click a task to open it, drag it to another day to reschedule, click empty space to add one.")
                 point("note.text", "Notes for your meetings",
                       "Write notes in Markdown, link them to a meeting, and get them back five minutes before it starts. They are files in your own OneDrive.")
-                point("sparkles", "Works with your AI tools",
-                      "Switch on AI Access in Settings and an assistant on this Mac can plan your tasks and prepare your notes.")
+                VStack(alignment: .leading, spacing: 10) {
+                    point("sparkles", "Works with your AI tools",
+                          "Connect Claude Code or another agent on this Mac and it can plan your tasks and prepare your notes.")
+                    Group {
+                        if copiedPrompt {
+                            Label("Copied. Paste it into your AI tool.", systemImage: "checkmark.circle")
+                                .font(.callout)
+                                .foregroundStyle(Color.subtle)
+                        } else {
+                            Button("Connect Your Agent") {
+                                store.mcpEnabled = true
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(MCPServer.setupPrompt, forType: .string)
+                                copiedPrompt = true
+                            }
+                        }
+                    }
+                    .padding(.leading, 46)   // under the text, past the symbol
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.brand.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(.horizontal, -12)   // the symbol stays in line with the other points'
                 point("eye.slash", "Private when you need it",
                       "Mark categories and task lists as private, then hide them all with one button.")
                 point("lock.shield", "Between you and Microsoft",
@@ -93,6 +115,8 @@ struct HelpView: View {
             "Today (⌘T) jumps back to the current week. The arrows (⌘← and ⌘→) move one week at a time.",
             "Click a meeting to see its time, place, category and status. Meetings from Outlook can't be changed here; time you blocked in lães can be lengthened from its bottom edge or deleted.",
             "An all-day event tints its whole day column, unless it is marked free, cancelled or declined.",
+            "The ≈ in the menu bar opens Today: add a task, tick off what is due, and see the meetings still ahead. Settings › General switches it off or opens lães at login.",
+            "With Apple Intelligence, type a question in the search field and press Tab: lães answers from your tasks, notes and meetings, on this Mac. A meeting's details then have Prepare, and Plan My Day… in the Task menu (⇧⌘D) proposes time blocks for today's to-dos.",
         ]),
         ("checklist", "Tasks", [
             "Each day lists the tasks due that day, under the day's header. Overdue tasks collect on today, with their original date in red.",
