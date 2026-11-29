@@ -1,5 +1,8 @@
 import Foundation
 import UserNotifications
+#if os(macOS)
+import AppKit
+#endif
 
 /// The app icon's badge counts open to-dos due today or overdue; a notification each morning says how many there
 /// are. Both are scheduled a week ahead from the tasks as they are now, and again whenever they change, so the badge
@@ -31,6 +34,12 @@ enum TodoAlerts {
         let center = UNUserNotificationCenter.current()
         let ours = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefix) }
         center.removePendingNotificationRequests(withIdentifiers: ours)
+        #if os(macOS)
+        // The Dock badge directly: setBadgeCount alone shows nothing on the Mac unless notifications are allowed,
+        // and "Badge application icon" is on, for lães in System Settings.
+        let now = count(tasks, on: .now, calendar: calendar)
+        NSApp.dockTile.badgeLabel = badge && now.today + now.overdue > 0 ? "\(now.today + now.overdue)" : nil
+        #endif
         guard badge || morning != nil else {
             try? await center.setBadgeCount(0)
             return

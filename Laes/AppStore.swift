@@ -17,6 +17,8 @@ final class AppStore {
     var weekStart = Calendar.laes.weekStart(for: .now)
     var isSignedIn = false
     var isSyncing = false
+    /// Changes sent straight to Microsoft that the window waits on, for the toolbar's spinner.
+    private(set) var working: [String] = []
     var errorMessage: String?
     var lastSync: Date?
     /// Subtasks by task id, filled in as tasks are opened.
@@ -433,6 +435,7 @@ final class AppStore {
     func addEvent(title: String, start: Date, minutes: Int = 60) async -> CalendarEvent? {
         let end = start.addingTimeInterval(Double(minutes) * 60)
         var event = CalendarEvent(id: UUID().uuidString, title: title, start: start, end: end, categories: [ownCategory], isPrivate: true)
+        working.append("Creating meeting"); defer { finish("Creating meeting") }
         do {
             if isSignedIn { event = try await GraphClient(auth: auth).createEvent(title: title, start: start, end: end) }
             events.append(event)
@@ -458,6 +461,7 @@ final class AppStore {
 
     func deleteEvent(_ event: CalendarEvent) async {
         guard event.isOwn else { return }
+        working.append("Deleting meeting"); defer { finish("Deleting meeting") }
         do {
             if isSignedIn { try await GraphClient(auth: auth).deleteEvent(event) }
             events.removeAll { $0.id == event.id }
@@ -539,6 +543,7 @@ final class AppStore {
 
     func deleteNote(_ note: Note) async {
         guard !note.isSettings else { return }   // read-only; it would come back with the next change anyway
+        working.append("Deleting note"); defer { finish("Deleting note") }
         do {
             if isSignedIn, !note.tag.isEmpty { try await GraphClient(auth: auth).deleteNote(name: note.name) }
             notes.removeAll { $0.name == note.name }
@@ -710,6 +715,7 @@ final class AppStore {
     func addList(_ name: String) async {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
+        working.append("Creating list"); defer { finish("Creating list") }
         do {
             taskLists.append(isSignedIn ? try await GraphClient(auth: auth).createList(name: name) : TaskList(id: UUID().uuidString, name: name))
             persist()
@@ -721,6 +727,7 @@ final class AppStore {
     func renameList(_ list: TaskList, to name: String) async {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != list.name else { return }
+        working.append("Renaming list"); defer { finish("Renaming list") }
         do {
             if isSignedIn { try await GraphClient(auth: auth).renameList(list, to: name) }
             if let index = taskLists.firstIndex(where: { $0.id == list.id }) { taskLists[index].name = name }
@@ -733,6 +740,7 @@ final class AppStore {
 
     /// Deletes the list and all its tasks, here and at Microsoft.
     func deleteList(_ list: TaskList) async {
+        working.append("Deleting list"); defer { finish("Deleting list") }
         await sendPending()   // so no queued edit is left pointing at a list that is gone
         do {
             if isSignedIn { try await GraphClient(auth: auth).deleteList(list) }
@@ -743,6 +751,10 @@ final class AppStore {
         } catch {
             errorMessage = "The list couldn't be deleted: \(error.localizedDescription)"
         }
+    }
+
+    private func finish(_ label: String) {
+        if let index = working.firstIndex(of: label) { working.remove(at: index) }
     }
 
     /// Reorders the lists as shown (hidden private lists keep to the end). Shared through the settings note.

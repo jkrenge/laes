@@ -39,6 +39,7 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var copiedPrompt = false
     @State private var showFeedback = false
+    @AppStorage("accent") private var accent = Accent.indigo
     #if os(macOS)
     @AppStorage("appearance") private var appearance = Appearance.system
     @AppStorage("showMenuBar") private var showMenuBar = true
@@ -153,6 +154,24 @@ struct SettingsView: View {
             note("Opens lães when you log in, so the menu bar and reminders are ready.")
         }
         #endif
+        Section {
+            LabeledContent("Accent colour") {
+                HStack(spacing: 8) {   // swatches, not a menu: a menu draws every icon in the current tint
+                    ForEach(Accent.allCases, id: \.self) { option in
+                        Button { accent = option } label: {
+                            Circle().fill(option.color).frame(width: 18, height: 18)
+                                .overlay { if option == accent { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white) } }
+                                .padding(3)
+                                .overlay(Circle().strokeBorder(option == accent ? option.color : .clear, lineWidth: 1.5))
+                        }
+                        .buttonStyle(.plain)
+                        .help(option.title)
+                        .accessibilityLabel(option.title)
+                        .accessibilityAddTraits(option == accent ? .isSelected : [])
+                    }
+                }
+            }
+        }
         Section {
             Toggle("Keep notes in OneDrive", isOn: Binding(get: { store.notesEnabled }, set: { on in
                 if on, store.isSignedIn { Task { await store.enableNotes() } } else { store.notesEnabled = on }

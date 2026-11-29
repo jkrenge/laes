@@ -559,14 +559,8 @@ struct StepRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(step.isChecked ? "Mark \(step.title) as not completed" : "Mark \(step.title) as completed")
-            Group {
-                #if os(macOS)
-                // A vertical field wraps long steps and keeps the text in place when it takes focus.
-                TextField("Step", text: $title, axis: .vertical).lineLimit(1...6)
-                #else
-                TextField("Step", text: $title)
-                #endif
-            }
+            // A vertical field wraps long steps and keeps the text in place when it takes focus.
+            TextField("Step", text: $title, axis: .vertical).lineLimit(1...6)
                 .textFieldStyle(.plain)
                 .padding(.leading, controlInset)
                 .strikethrough(step.isChecked)
@@ -577,6 +571,8 @@ struct StepRow: View {
         }
         .onAppear { title = step.title }
         .onChange(of: step.title) { _, new in title = new }
+        // On iPhone and iPad Return types a line break into a vertical field instead of submitting: treat it as done.
+        .onChange(of: title) { _, new in if new.contains("\n") { title = new.replacing("\n", with: ""); focused = false } }
         .onDisappear(perform: commit)
     }
 
