@@ -14,12 +14,12 @@ settings:
     CODE_SIGN_STYLE: Manual
     GENERATE_INFOPLIST_FILE: YES
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "11"
+    CURRENT_PROJECT_VERSION: "13"
 packages:
   # Crash reports, usage counts and feedback, sent to lães's own Cloudflare Worker.
   BoringKit:
     url: https://github.com/jkrenge/boring-ass-app-kit
-    minorVersion: 0.2.1
+    minorVersion: 0.2.2
 targets:
   Laes:
     type: application
