@@ -144,11 +144,10 @@ extension Color {
         #endif
     }
 
-    /// lães indigo; white on it is ~7.6:1.
-    /// Brand-coloured small text: the brand indigo is too dark on a dark background.
-    static let brandText = dynamic(light: PlatformColor(red: 0x3D / 255, green: 0x3A / 255, blue: 0xD3 / 255, alpha: 1),
-                                   dark: PlatformColor(red: 0.62, green: 0.61, blue: 1.0, alpha: 1))
-    static let brand = Color(red: 0x3D / 255, green: 0x3A / 255, blue: 0xD3 / 255)
+    /// The accent picked in Settings; white on each is above 4.5:1.
+    nonisolated static var brand: Color { Accent.current.color }
+    /// Accent-coloured small text: a lighter shade on a dark background, where the accent is too dark.
+    nonisolated static var brandText: Color { Accent.current.text }
     /// Small secondary text; `.secondary` is ~3.9:1 on white, this stays above 4.5:1 in both modes.
     static let subtle = Color.primary.opacity(0.66)
     #if os(macOS)
@@ -262,3 +261,28 @@ extension View {
     }
 }
 #endif
+
+/// Accent presets for Settings. Each: (light, dark-mode text) as 0xRRGGBB.
+nonisolated enum Accent: String, CaseIterable {
+    case indigo, blue, green, orange, pink, graphite
+
+    static var current: Accent { Accent(rawValue: UserDefaults.standard.string(forKey: "accent") ?? "") ?? .indigo }
+    var title: String { rawValue.capitalized }
+
+    private var hex: (UInt32, UInt32) {
+        switch self {
+        case .indigo: (0x3D3AD3, 0x9E9CFF)   // lães indigo, the brand colour
+        case .blue: (0x0A66D6, 0x6AAEFF)
+        case .green: (0x035740, 0x4CC59A)    // lães green
+        case .orange: (0xB8430C, 0xFF9A5C)
+        case .pink: (0xBE1F67, 0xFF7AB2)
+        case .graphite: (0x4A4A50, 0xB4B4BC)
+        }
+    }
+    var color: Color { Color(Self.platform(hex.0)) }
+    var text: Color { .dynamic(light: Self.platform(hex.0), dark: Self.platform(hex.1)) }
+
+    private static func platform(_ v: UInt32) -> PlatformColor {
+        PlatformColor(red: CGFloat(v >> 16 & 0xFF) / 255, green: CGFloat(v >> 8 & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+    }
+}

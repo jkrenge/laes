@@ -2,6 +2,16 @@
 
 What changed in lães, newest first. The website shows the same list at [laesapp.com/changelog](https://laesapp.com/changelog/).
 
+## 1.0 (build 14), 29 November 2026
+
+- On the Mac, the search field (⌘F) can also add things: right under Ask lães, a row offers to make what you typed into a task, a meeting or a note, reading the day, time, length, repeat and list from your words (“review invoices every Thursday”, “call with Anna tomorrow at 3pm for 30 min”). Change the kind, list or day there, then click it or press ⌘Return. With Apple Intelligence on, your Mac refines the suggestion; nothing is sent anywhere.
+- Settings › General has Accent colour: indigo, blue, green, orange, pink or graphite.
+- Hold ⌘ on the Mac to see the shortcuts for search, the views, the weeks, sync and private items under the toolbar.
+- While a list is created, renamed or deleted, or a meeting or note is added or deleted, the refresh button shows a spinner.
+- On the Mac, the Dock icon shows how many to-dos are due again.
+- On iPhone and iPad, long steps wrap onto more lines instead of being cut off.
+- The ≈ in the Mac's menu bar is bolder.
+
 ## 1.0 (build 13), 28 November 2026
 
 - When iPhone or iPad closes lães in the background, that no longer counts as a crash in the reports the developer gets.

@@ -5,6 +5,7 @@ import SwiftUI
 struct LaesApp: App {
     @State private var store: AppStore
     @AppStorage("showMenuBar") private var showMenuBar = true
+    @AppStorage("accent") private var accent = Accent.indigo
 
     init() {
         Reporting.start()
@@ -27,6 +28,7 @@ struct LaesApp: App {
     var body: some Scene {
         WindowGroup(id: "main") {
             ContentView()
+                .id(accent)   // the accent is read while drawing: redraw everything when Settings changes it
                 .environment(store)
                 .updatePrompt()   // a newer version on the Mac App Store
                 .task { IconDesign.saved?.showInDock() }   // macOS forgets a changed Dock icon when the app quits
@@ -64,7 +66,7 @@ struct LaesApp: App {
         }
 
         MenuBarExtra("lães today", image: "MenuBarIcon", isInserted: $showMenuBar) {
-            TodayPanel().environment(store)
+            TodayPanel().environment(store).id(accent)
         }
         .menuBarExtraStyle(.window)
     }

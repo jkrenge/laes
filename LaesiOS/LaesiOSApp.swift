@@ -6,6 +6,8 @@ import SwiftUI
 struct LaesiOSApp: App {
     @State private var store = AppStore()
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("accent") private var accent = Accent.indigo
+    @AppStorage("accentShown") private var accentShown = Accent.indigo
     private static let refreshTask = "app.laes.Laes.refresh"   // also in Info.plist
 
     init() { Reporting.start() }
@@ -15,7 +17,9 @@ struct LaesiOSApp: App {
             RootView()
                 .environment(store)
                 .updatePrompt()   // a newer version on the App Store
-                .tint(Color.brandText)
+                .tint(accent.text)   // live, Settings sheet included
+                // Colours read while drawing follow on a redraw, which would also close Settings: done when it closes.
+                .id(accentShown)
                 // iOS stops the app in the background: sync when it comes back, and ask to be woken now and then meanwhile.
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     if phase == .active { Task { await store.refreshIfStale() } }
@@ -171,11 +175,13 @@ struct AppToolbarItems: ToolbarContent {
                 Image(systemName: store.isOffline ? "wifi.slash" : "arrow.up.circle")
                     .foregroundStyle(Color.subtle)
                     .accessibilityLabel(store.isOffline ? "Offline, \(store.pending.count) changes to send" : "Sending changes")
-            } else if store.isSyncing {
-                ProgressView()
+            } else if store.isSyncing || !store.working.isEmpty {
+                ProgressView().accessibilityLabel(store.working.last.map { "\($0)…" } ?? "Refreshing")
             }
             Button("Settings", systemImage: "gearshape") { showsSettings = true }
-                .sheet(isPresented: $showsSettings) { SettingsView() }
+                .sheet(isPresented: $showsSettings, onDismiss: {
+                    UserDefaults.standard.set(UserDefaults.standard.string(forKey: "accent"), forKey: "accentShown")
+                }) { SettingsView() }
             Button { store.showPrivate.toggle() } label: {
                 Label(store.showPrivate ? "Hide Private" : "Show Private", systemImage: store.showPrivate ? "eye" : "eye.slash")
             }

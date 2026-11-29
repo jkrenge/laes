@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var opened: Set<MainView> = []   // views shown once stay alive while hidden
     @State private var commandHeld = false   // held a moment: the toolbar shows its shortcuts
     @State private var holdMonitor: Any?
+    @State private var anchors = HintAnchors()
     @State private var search = SearchModel()
     @AppStorage("agentReminderNever") private var reminderNever = false
     @State private var showReminder = false
@@ -62,6 +63,9 @@ struct ContentView: View {
             .background { Color.canvas.ignoresSafeArea() }   // one background, under the toolbar too
             .id([store.firstWeekday, store.firstHour, store.lastHour])   // the rows read these from defaults
         }
+        // Toolbar items clip whatever hangs below them: the hints are drawn here, under the items they name.
+        .overlay(alignment: .topLeading) { if commandHeld { hintLayer } }
+        .background { HintAnchor(id: "window", anchors: anchors).ignoresSafeArea() }   // laid out before ⌘ is held
         .frame(minWidth: 1100, minHeight: 720)
         // Tasks and Notes name themselves on their cards: their toolbar shows no title, but the window keeps one
         // (VoiceOver, the Window menu, Mission Control).
@@ -143,10 +147,7 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .help("Weeks (⌘1), Tasks (⌘2), Notes (⌘3), or the next one (⌘L)")
             .overlay(alignment: .bottom) {
-                if commandHeld {
-                    HStack(spacing: 0) { ForEach(["⌘1", "⌘2", "⌘3"], id: \.self) { hint($0).frame(maxWidth: .infinity) } }
-                        .offset(y: 17)
-                }
+                HintAnchor(id: "tabs", anchors: anchors)
             }
         }
         // Only in the weeks. Kept invisible elsewhere, they still left their empty glass circles; adding and removing
@@ -165,10 +166,12 @@ struct ContentView: View {
                         .keyboardShortcut(search.hasText ? nil : KeyboardShortcut(.rightArrow))
                         .help("Next week (⌘→)")
                 }
+                .overlay(alignment: .bottom) { HintAnchor(id: "weeks", anchors: anchors) }
             }
         }
         ToolbarItem(placement: .principal) {
             SearchField(model: search, first: searchFirst, open: open)
+                .overlay(alignment: .bottom) { HintAnchor(id: "search", anchors: anchors) }
         }
         // Status, not buttons: the badges alone, without the toolbar's glass around them.
         ToolbarItem(placement: .primaryAction) {
@@ -205,15 +208,17 @@ struct ContentView: View {
         ToolbarItem(placement: .primaryAction) {
             ControlGroup {
                 Button { Task { await store.refresh() } } label: {
-                    if store.isSyncing {
+                    if store.isSyncing || !store.working.isEmpty {
                         ProgressView().controlSize(.small)
+                            .accessibilityLabel(store.working.last.map { "\($0)…" } ?? "Refreshing")
                     } else {
                         Label("Refresh", systemImage: "arrow.clockwise")
                     }
                 }
                 .keyboardShortcut("r")
                 .disabled(store.isSyncing)
-                .help(store.lastSync.map { "Last refreshed \($0.formatted(date: .omitted, time: .shortened)) · Refresh (⌘R)" } ?? "Refresh (⌘R)")
+                .overlay(alignment: .bottom) { HintAnchor(id: "sync", anchors: anchors) }
+                .help(store.working.last.map { "\($0)…" } ?? store.lastSync.map { "Last refreshed \($0.formatted(date: .omitted, time: .shortened)) · Refresh (⌘R)" } ?? "Refresh (⌘R)")
                 SettingsLink { Label("Settings", systemImage: "gearshape") }
                     .help("Settings (⌘,)")
                 if store.isSignedIn {
@@ -235,12 +240,38 @@ struct ContentView: View {
             }
             .keyboardShortcut("p", modifiers: [.command, .shift])
             .help(store.showPrivate ? "Hide private items (⇧⌘P)" : "Show private items (⇧⌘P)")
-            .overlay(alignment: .bottom) { if commandHeld { hint("⇧⌘P").fixedSize().offset(y: 17) } }
+            .overlay(alignment: .bottom) { HintAnchor(id: "private", anchors: anchors) }
         }
     }
 
-    private func hint(_ keys: String) -> some View {
-        Keycap(keys).background(Color.card, in: RoundedRectangle(cornerRadius: 5, style: .continuous))   // readable over the content below
+    private var hintLayer: some View {
+        ZStack(alignment: .topLeading) {
+            let hints: [(String, AnyView)] = [
+                ("tabs", AnyView(HStack(spacing: 0) { ForEach(["⌘1", "⌘2", "⌘3"], id: \.self) { hint($0).frame(maxWidth: .infinity) } })),
+                ("weeks", AnyView(hint("⌘←  ⌘T  ⌘→"))),
+                ("search", AnyView(search.hasText ? nil : hint("⌘F", "Search"))),
+                ("sync", AnyView(hint("⌘R", "Sync"))),
+                ("private", AnyView(hint("⇧⌘P", "Private"))),
+            ]
+            ForEach(hints, id: \.0) { id, view in
+                if let frame = anchors.frame(id) {
+                    // The rightmost one ends with its item, inside the window.
+                    view.frame(width: frame.width, alignment: id == "private" ? .trailing : .center).position(x: frame.midX, y: frame.maxY + 14)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    private func hint(_ keys: String, _ label: String? = nil) -> some View {
+        HStack(spacing: 4) {
+            Keycap(keys)
+            if let label { Text(label).font(.system(size: 10, weight: .medium)).foregroundStyle(Color.subtle).padding(.trailing, 4) }
+        }
+        .background(Color.card, in: RoundedRectangle(cornerRadius: 5, style: .continuous))   // readable over the content below
+        .fixedSize()
     }
 
     /// Shortcuts without a button of their own. Kept out of the toolbar, where even hidden items take room.
@@ -411,4 +442,25 @@ private extension ToolbarContent {
     @ToolbarContentBuilder func withoutGlass() -> some ToolbarContent {
         if #available(macOS 26, *) { sharedBackgroundVisibility(.hidden) } else { self }
     }
+}
+
+/// Where the toolbar items sit in the window, for the ⌘ hints drawn over the content.
+@MainActor final class HintAnchors {
+    private var views: [String: WeakView] = [:]
+    private struct WeakView { weak var view: NSView? }
+    func set(_ id: String, _ view: NSView) { views[id] = WeakView(view: view) }
+    /// The item's frame, top-left origin, relative to the "window" anchor (the content's full area).
+    func frame(_ id: String) -> CGRect? {
+        guard let view = views[id]?.view, view.window != nil, let root = views["window"]?.view, root.window === view.window
+        else { return nil }
+        let item = view.convert(view.bounds, to: nil), base = root.convert(root.bounds, to: nil)   // window coordinates, y up
+        return CGRect(x: item.minX - base.minX, y: base.maxY - item.maxY, width: item.width, height: item.height)
+    }
+}
+
+private struct HintAnchor: NSViewRepresentable {
+    let id: String
+    let anchors: HintAnchors
+    func makeNSView(context: Context) -> NSView { let view = NSView(); anchors.set(id, view); return view }
+    func updateNSView(_ view: NSView, context: Context) { anchors.set(id, view) }
 }

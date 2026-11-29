@@ -82,6 +82,7 @@ import SwiftUI
     var isShown = false   // the results, while there is something typed
     var isActive: Bool { isShown && !query.trimmingCharacters(in: .whitespaces).isEmpty }
     let ask = AskModel()
+    let capture = CaptureModel()   // the Create row's suggestion
 
     /// Searched once per query and state of the data: the panel, the arrow keys and Return all read the same results.
     @ObservationIgnored private var cache: (key: [AnyHashable], results: SearchResults)?
@@ -208,6 +209,9 @@ struct SearchPanel: View {
                                 ForEach(model.ask.sources) { hit in row(hit, isPicked: hit.id == picked) }
                             } else {
                                 if AskModel.isOn { AskRow(query: model.query) { _ = model.startAsk(store) } }
+                                if let capture = model.capture.capture, model.capture.text == model.query.trimmingCharacters(in: .whitespacesAndNewlines) {
+                                    CaptureRow(model: model.capture, capture: capture, now: now) { (model.query, model.isShown) = ("", false) }
+                                }
                                 ForEach(results.sections, id: \.kind) { section in
                                     Text(section.total > section.hits.count ? "\(section.kind.rawValue) · \(section.hits.count) of \(section.total)" : section.kind.rawValue)
                                         .font(.caption.weight(.semibold)).foregroundStyle(Color.subtle)
@@ -236,6 +240,7 @@ struct SearchPanel: View {
                 async let done: Void = store.loadCompleted(), meetings: Void = store.loadSearchEvents()
                 _ = await (done, meetings)
             }
+            .task(id: model.query) { await model.capture.read(model.query, lists: store.captureLists, now: now) }   // cancelled by typing on
         }
     }
 
