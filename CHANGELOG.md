@@ -2,6 +2,10 @@
 
 What changed in lães, newest first. The website shows the same list at [laesapp.com/changelog](https://laesapp.com/changelog/).
 
+## 1.0 (build 13), 28 November 2026
+
+- When iPhone or iPad closes lães in the background, that no longer counts as a crash in the reports the developer gets.
+
 ## 1.0 (build 11), 28 November 2026
 
 - On the Mac, a ≈ in the menu bar opens Today: add a task (words like “tomorrow” or “on Friday” set the day), tick off what is overdue or due, and see the rest of the day’s meetings to scale, with the free time between them and a Join button. Settings › General has “Show in menu bar” and “Open at login”. lães now keeps syncing with no window open.
