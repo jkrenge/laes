@@ -313,6 +313,8 @@ struct TaskDetails: View {
     @State private var due: Date?   // sent when the details close: moving the task to another day closes them
     @State private var dueEdited = false
     @FocusState private var notesFocused: Bool
+    @Environment(\.commandHeld) private var commandHeld
+    @State private var dropTargeted = false
     @FocusState private var titleFocused: Bool
 
     /// The task as it is now: edits made here land in the store, not in `task`.
@@ -324,12 +326,15 @@ struct TaskDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            TextField("Title", text: $title, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.headline)
-                .focused($titleFocused)
-                .onSubmit(saveTitle)
-                .onChange(of: titleFocused) { _, focused in if !focused { saveTitle() } }
+            HStack(alignment: .firstTextBaseline) {
+                TextField("Title", text: $title, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.headline)
+                    .focused($titleFocused)
+                    .onSubmit(saveTitle)
+                    .onChange(of: titleFocused) { _, focused in if !focused { saveTitle() } }
+                AttachMenu { store.attach($0, to: current) } icon: { Image(systemName: "paperclip").foregroundStyle(Color.subtle) }
+            }
             Button {
                 saveNotes()
                 store.complete(current)
@@ -423,7 +428,20 @@ struct TaskDetails: View {
                     .padding(.leading, controlInset)
                 }
             }
-            Divider()
+            if editingNotes {   // Done sits on the line above the note, out of the text's way
+                HStack(spacing: 8) {
+                    VStack { Divider() }
+                    #if os(macOS)
+                    if commandHeld { Keycap("⌘S").fixedSize() }
+                    #endif
+                    Button("Done", action: finishNotes)
+                        .keyboardShortcut("s", modifiers: .command)
+                        .controlSize(.small)
+                        .help("Done editing (⌘S)")
+                }
+            } else {
+                Divider()
+            }
             if current.notesReadOnly {
                 ScrollView { Text(current.notes).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(maxHeight: 90)
@@ -436,13 +454,19 @@ struct TaskDetails: View {
                     .help("Click to edit. Markdown is formatted.")
                     .accessibilityAction(named: "Edit note", editNotes)
             } else {
-                TextEditor(text: Binding(get: { editedNotes ?? current.notes }, set: { editedNotes = $0 }))
-                    .focused($notesFocused)
-                    .onChange(of: notesFocused) { _, focused in editingNotes = focused }
-                    .scrollContentBackground(.hidden)
-                    .scrollIndicators(.never)
-                    .padding(.horizontal, -5)   // TextEditor insets its text; align it with the labels
-                    .frame(height: editingNotes ? 140 : 72)
+                // As tall as its text (a line spare for the next one), up to a point; then it scrolls.
+                Text((editedNotes ?? current.notes) + "\n ")
+                    .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
+                    .frame(maxHeight: 420)
+                    .hidden()
+                    .overlay {
+                        TextEditor(text: Binding(get: { editedNotes ?? current.notes }, set: { editedNotes = $0 }))
+                            .focused($notesFocused)
+                            .onChange(of: notesFocused) { _, focused in editingNotes = focused }
+                            .scrollContentBackground(.hidden)
+                            .scrollIndicators(.never)
+                            .padding(.horizontal, -5)   // TextEditor insets its text; align it with the labels
+                    }
                     .overlay(alignment: .topLeading) {
                         if (editedNotes ?? current.notes).isEmpty {
                             Text("Add note").foregroundStyle(Color.subtle).allowsHitTesting(false)
@@ -450,11 +474,29 @@ struct TaskDetails: View {
                     }
                     .accessibilityLabel("Note")
             }
+            TaskFilesRow(task: current)
         }
         .font(.callout)
         .padding(16)
         .detailsFrame(width: 320)
-        .task { await store.loadChecklist(for: current) }
+        .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in   // files from Finder, images from other apps
+            Task { store.attach(await uploads(from: providers), to: current) }
+            return true
+        }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 12).strokeBorder(Color.brand, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .overlay { Label("Drop to attach", systemImage: "paperclip").font(.callout.weight(.medium)).foregroundStyle(Color.brandText)
+                        .padding(.horizontal, 12).padding(.vertical, 6).background(.regularMaterial, in: Capsule()) }
+                    .padding(4)
+                    .allowsHitTesting(false)
+            }
+        }
+        .task {
+            async let steps: Void = store.loadChecklist(for: current)
+            async let files: Void = store.loadFiles(for: current)
+            _ = await (steps, files)
+        }
         .onAppear { (title, due) = (current.title, current.due) }
         .onChange(of: current.due) { _, new in if !dueEdited { due = new } }   // a repeat can set it
         .onDisappear(perform: saveEdits)
@@ -509,6 +551,13 @@ struct TaskDetails: View {
     private func editNotes() {
         editingNotes = true
         DispatchQueue.main.async { notesFocused = true }   // the editor exists one runloop turn later
+    }
+
+    /// Back to the formatted note, saved.
+    private func finishNotes() {
+        saveNotes()
+        notesFocused = false
+        editingNotes = false
     }
 
     private func saveNotes() {

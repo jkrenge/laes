@@ -14,12 +14,12 @@ settings:
     CODE_SIGN_STYLE: Manual
     GENERATE_INFOPLIST_FILE: YES
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "14"
+    CURRENT_PROJECT_VERSION: "15"
 packages:
   # Crash reports, usage counts and feedback, sent to lães's own Cloudflare Worker.
   BoringKit:
     url: https://github.com/jkrenge/boring-ass-app-kit
-    minorVersion: 0.2.2
+    minorVersion: 0.3.0
 targets:
   Laes:
     type: application
@@ -41,6 +41,7 @@ targets:
       path: Laes/Laes.entitlements
       properties:
         com.apple.security.app-sandbox: true
+        com.apple.security.files.user-selected.read-only: true   # the open panel for attachments
         com.apple.security.network.client: true
         com.apple.security.network.server: true
     info:

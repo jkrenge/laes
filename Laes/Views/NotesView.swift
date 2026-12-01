@@ -91,7 +91,8 @@ struct NoteEditor: View {
     #if os(macOS)
     /// One styled editor for reading and writing; the buttons float over its top, and the text scrolls under them.
     private var mac: some View {
-        MarkdownEditor(text: $draft, isEditing: $isEditing, model: editor, topInset: note.meta("event_title") == nil ? 24 : 56)
+        MarkdownEditor(text: $draft, isEditing: $isEditing, model: editor, topInset: note.meta("event_title") == nil ? 24 : 56,
+                       attachFiles: { store.attachToNote($0) }, loadAttachment: { await store.noteAttachment($0) })
             .disabled(note.isSettings)   // read-only; the buttons over it stay usable
             .overlay(alignment: .topLeading) {
                 if let event = note.meta("event_title") {
@@ -181,7 +182,7 @@ struct NoteEditor: View {
                     .lineLimit(1)
             }
             if isEditing {
-                MarkdownSourceEditor(text: $draft, selection: $selection, isFocused: $isFocused)
+                MarkdownSourceEditor(text: $draft, selection: $selection, isFocused: $isFocused, onPasteFiles: insertAttachments)
             } else {
                 ScrollView {
                     MarkdownReader(text: draft, onToggle: note.isSettings ? nil : { draft = toggleTask(in: draft, line: $0) })
@@ -265,6 +266,9 @@ struct NoteEditor: View {
         }
         #if os(macOS)   // on iPhone: the floating edit button, and hiding the keyboard finishes
         if !note.isSettings {
+            AttachMenu(attach: editor.attach) { Label("Attach", systemImage: "paperclip") }
+        }
+        if !note.isSettings {
             Button(isEditing ? "Done" : "Edit", systemImage: isEditing ? "checkmark" : "pencil.and.outline") { isEditing.toggle() }
                 .help(isEditing ? "Done editing (⌘S or Esc)" : "Edit the note, or double-click it")
         }
@@ -337,6 +341,10 @@ struct NoteEditor: View {
             barButton("Link", "link") {
                 Task { apply(.link(url: await Self.copiedURL())) }
             }
+            AttachMenu(shortcut: false, attach: insertAttachments) {
+                Image(systemName: "paperclip").font(.system(size: 17, weight: .medium)).foregroundStyle(.tint).frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
+            }
+            .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 8)
         .background(.regularMaterial, in: Capsule())
@@ -374,6 +382,18 @@ struct NoteEditor: View {
     private static func copiedURL() async -> String? {
         guard (try? await UIPasteboard.general.detectedPatterns(for: [\.probableWebURL]))?.isEmpty == false else { return nil }
         return UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Uploads the files and puts their links at the cursor, on lines of their own.
+    private func insertAttachments(_ uploads: [Upload]) {
+        guard let markdown = store.attachToNote(uploads) else { return }
+        let text = draft as NSString
+        let at = min(selection.location, text.length)
+        let before = at > 0 && text.character(at: at - 1) != 10 ? "\n" : ""
+        let after = at < text.length && text.character(at: at) == 10 ? "" : "\n"
+        draft = text.replacingCharacters(in: NSRange(location: at, length: min(selection.length, text.length - at)), with: before + markdown + after)
+        selection = NSRange(location: at + (before + markdown + after as NSString).length, length: 0)
+        isFocused = true
     }
 
     private func apply(_ action: MarkdownAction) {
@@ -436,6 +456,7 @@ struct NotesView: View {
                 }
                 .card()
             }
+            .onChange(of: selected) { if selected != nil { Trace.ui("Open note") } }
             .padding([.trailing, .bottom], 10)   // the toolbar keeps 8 pt above the cards, as above the weeks
             .onChange(of: store.openNote, initial: true) {
                 guard let name = store.openNote else { return }

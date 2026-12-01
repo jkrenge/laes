@@ -186,12 +186,8 @@ struct TaskListScreen: View {
         .navigationTitle(store.title(of: source))
         .toolbar {
             if opened == nil {   // iPad: sorting is beside the list's title on its card, the eye in the top row
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    SortMenu()
-                    Button { store.showPrivate.toggle() } label: {
-                        Label(store.showPrivate ? "Hide Private" : "Show Private", systemImage: store.showPrivate ? "eye" : "eye.slash")
-                    }
-                }
+                ToolbarItem(placement: .topBarTrailing) { SortMenu() }
+                AppToolbarItems()
             }
         }
         .refreshable { await store.refresh() }
@@ -353,11 +349,7 @@ struct CompletedTasksScreen: View {
         .navigationTitle("Completed")
         .toolbar {
             if showsEye {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { store.showPrivate.toggle() } label: {
-                        Label(store.showPrivate ? "Hide Private" : "Show Private", systemImage: store.showPrivate ? "eye" : "eye.slash")
-                    }
-                }
+                AppToolbarItems()
             }
         }
         .refreshable { await store.refresh() }

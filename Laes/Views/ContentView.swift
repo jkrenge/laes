@@ -65,6 +65,7 @@ struct ContentView: View {
         }
         // Toolbar items clip whatever hangs below them: the hints are drawn here, under the items they name.
         .overlay(alignment: .topLeading) { if commandHeld { hintLayer } }
+        .environment(\.commandHeld, commandHeld)
         .background { HintAnchor(id: "window", anchors: anchors).ignoresSafeArea() }   // laid out before ⌘ is held
         .frame(minWidth: 1100, minHeight: 720)
         // Tasks and Notes name themselves on their cards: their toolbar shows no title, but the window keeps one
@@ -79,6 +80,7 @@ struct ContentView: View {
         .onChange(of: store.openTask, initial: true) { _, id in if id != nil { mode = .tasks } }
         .onChange(of: store.openEvent, initial: true) { _, id in if id != nil { mode = .weeks } }
         .onChange(of: mode, initial: true) {
+            Trace.ui("Switch view", mode.rawValue)
             opened.insert(mode)
             NSApp.keyWindow?.makeFirstResponder(nil)   // typing never goes on in a view that was just hidden
         }
@@ -219,15 +221,11 @@ struct ContentView: View {
                 .disabled(store.isSyncing)
                 .overlay(alignment: .bottom) { HintAnchor(id: "sync", anchors: anchors) }
                 .help(store.working.last.map { "\($0)…" } ?? store.lastSync.map { "Last refreshed \($0.formatted(date: .omitted, time: .shortened)) · Refresh (⌘R)" } ?? "Refresh (⌘R)")
-                SettingsLink { Label("Settings", systemImage: "gearshape") }
-                    .help("Settings (⌘,)")
+                SettingsLink { Label("Settings", systemImage: "gearshape").overlay(alignment: .topTrailing) { replyDot } }
+                    .help(FeedbackInbox.shared.unread ? "Settings (⌘,) · A reply to your feedback" : "Settings (⌘,)")
+                    .accessibilityValue(FeedbackInbox.shared.unread ? "New reply to your feedback" : "")
                 if store.isSignedIn {
-                    Menu {
-                        Button("Sign Out") { store.signOut() }
-                    } label: {
-                        Label("Account", systemImage: "person.crop.circle")
-                    }
-                    .help("Account")
+                    AccountButton()
                 } else {
                     Button("Sign In") { Task { await store.signIn() } }
                 }
@@ -241,6 +239,13 @@ struct ContentView: View {
             .keyboardShortcut("p", modifiers: [.command, .shift])
             .help(store.showPrivate ? "Hide private items (⇧⌘P)" : "Show private items (⇧⌘P)")
             .overlay(alignment: .bottom) { HintAnchor(id: "private", anchors: anchors) }
+        }
+    }
+
+    /// On the gear while a reply to feedback is unread.
+    @ViewBuilder private var replyDot: some View {
+        if FeedbackInbox.shared.unread {
+            Circle().fill(Color.red).frame(width: 7, height: 7).offset(x: 3, y: -2).allowsHitTesting(false)
         }
     }
 
@@ -461,6 +466,8 @@ private extension ToolbarContent {
 private struct HintAnchor: NSViewRepresentable {
     let id: String
     let anchors: HintAnchors
-    func makeNSView(context: Context) -> NSView { let view = NSView(); anchors.set(id, view); return view }
+    func makeNSView(context: Context) -> NSView { let view = PassThrough(); anchors.set(id, view); return view }
     func updateNSView(_ view: NSView, context: Context) { anchors.set(id, view) }
+    /// Laid over the toolbar's buttons: clicks go through to them.
+    private final class PassThrough: NSView { override func hitTest(_ point: NSPoint) -> NSView? { nil } }
 }

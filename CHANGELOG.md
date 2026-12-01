@@ -2,6 +2,16 @@
 
 What changed in lães, newest first. The website shows the same list at [laesapp.com/changelog](https://laesapp.com/changelog/).
 
+## 1.0 (build 15), 30 November 2026
+
+- Attachments. A task's paperclip (top right of its details) adds a file, a photo or what's on the clipboard; they're To Do's own attachments, so Outlook and To Do show them too, under the note as thumbnails and file tiles. In notes, files go where the cursor is: images show inline, other files as a tile, saved to your lães OneDrive folder. On the Mac, drop files on a task or a note, paste an image, right-click › Attach File…, or press ⇧⌘A. On iPhone and iPad, paste into a note or use the paperclip on the formatting bar.
+- Settings › Feedback: send feedback and see what you sent, with the developer's replies. A red dot on the gear means a reply is waiting. The feedback form no longer asks for an email address.
+- Your Microsoft profile photo is the account button on the Mac; click it for your name, address and Sign Out. Settings shows them too, on every device. Without a photo, the person symbol stays.
+- Addresses in notes and task notes open on a click, in any app's scheme (downlight:///…, mailto:, https://), typed plain or as a Markdown link.
+- A task's note grows as you write, with a Done button (⌘S) at its top right; the note then shows formatted again.
+- iPhone and iPad: the gear sits in the same place on every tab, Tasks lists included; while refreshing, a spinner takes its place. Offline shows as a small mark on the gear, and Settings says changes will sync once you're back online.
+- On the Mac, the toolbar's buttons can be clicked again (build 14 broke them), and a task's details pane keeps the same margins as the list beside it.
+
 ## 1.0 (build 14), 29 November 2026
 
 - On the Mac, the search field (⌘F) can also add things: right under Ask lães, a row offers to make what you typed into a task, a meeting or a note, reading the day, time, length, repeat and list from your words (“review invoices every Thursday”, “call with Anna tomorrow at 3pm for 30 min”). Change the kind, list or day there, then click it or press ⌘Return. With Apple Intelligence on, your Mac refines the suggestion; nothing is sent anywhere.

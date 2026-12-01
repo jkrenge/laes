@@ -148,6 +148,26 @@ struct GraphClient {
         return try JSONDecoder().decode(DriveItem.self, from: data).file
     }
 
+    /// The signed-in person's name, address and photo (none when the account has no photo).
+    func profile() async throws -> Profile {
+        struct Me: Decodable { var displayName: String?; var mail: String?; var userPrincipalName: String? }
+        let me = try JSONDecoder().decode(Me.self, from: await send(URL(string: Self.base + "/me?$select=displayName,mail,userPrincipalName")!))
+        var photo: Data?
+        do {
+            photo = try await send(URL(string: Self.base + "/me/photos/120x120/$value")!)
+        } catch let error as GraphError where error.status == 404 {}   // no photo; personal accounts often have none
+        return Profile(name: me.displayName ?? "", email: me.mail ?? me.userPrincipalName ?? "", photo: photo, fetched: .now)
+    }
+
+    /// A file a note shows, in the notes folder's "attachments" folder; `path` is "attachments/<name>".
+    func saveNoteAttachment(path: String, _ upload: Upload) async throws {
+        _ = try await send(noteURL(path, ":/content"), method: "PUT", body: upload.data, contentType: upload.type)
+    }
+
+    func noteAttachment(path: String) async throws -> Data {
+        try await send(noteURL(path, ":/content"))
+    }
+
     func deleteNote(name: String) async throws {
         _ = try await send(noteURL(name), method: "DELETE")
     }
@@ -211,38 +231,59 @@ struct GraphClient {
         return moved
     }
 
-    /// A task's attached files onto another task: small ones in one request, larger ones (To Do takes up to 25 MB)
-    /// through an upload session, in pieces.
+    /// A task's attached files onto another task.
     private func copyAttachments(from task: TodoTask, to target: TodoTask) async throws {
-        struct File: Decodable { var id: String; var name: String; var contentType: String? }
+        for file in try await attachments(of: task) {
+            try await attach(Upload(name: file.name, type: file.type, data: await attachmentData(file, of: task)), to: target)
+        }
+    }
+
+    func attachments(of task: TodoTask) async throws -> [TaskFile] {
+        struct File: Decodable { var id: String; var name: String; var contentType: String?; var size: Int? }
         struct Files: Decodable { var value: [File] }
-        for file in try JSONDecoder().decode(Files.self, from: await send(taskURL(task, "/attachments"))).value {
-            let bytes = try await send(taskURL(task, "/attachments/\(file.id)/$value"))
-            if bytes.count < 3_000_000 {
-                try await write(taskURL(target, "/attachments"), "POST", [
-                    "@odata.type": "#microsoft.graph.taskFileAttachment", "name": file.name,
-                    "contentType": file.contentType ?? "application/octet-stream", "contentBytes": bytes.base64EncodedString(),
+        return try JSONDecoder().decode(Files.self, from: await send(taskURL(task, "/attachments"))).value
+            .map { TaskFile(id: $0.id, name: $0.name, type: $0.contentType ?? "application/octet-stream", size: $0.size ?? 0) }
+    }
+
+    func attachmentData(_ file: TaskFile, of task: TodoTask) async throws -> Data {
+        try await send(taskURL(task, "/attachments/\(file.id)/$value"))
+    }
+
+    func deleteAttachment(_ file: TaskFile, of task: TodoTask) async throws {
+        _ = try await send(taskURL(task, "/attachments/\(file.id)"), method: "DELETE")
+    }
+
+    /// Small files in one request, larger ones (To Do takes up to 25 MB) through an upload session, in pieces.
+    func attach(_ upload: Upload, to task: TodoTask) async throws {
+        let bytes = upload.data
+        if bytes.count < 2_500_000 {   // under 3 MB, with the request (Base64 adds a third) under Graph's 4 MB
+            do {
+                try await write(taskURL(task, "/attachments"), "POST", [
+                    "@odata.type": "#microsoft.graph.taskFileAttachment", "name": upload.name,
+                    "contentType": upload.type, "contentBytes": bytes.base64EncodedString(),
                 ])
-                continue
+                return
+            } catch let error as GraphError where error.status >= 500 {
+                // To Do sometimes fails a direct upload with a general error: the upload session below takes it instead.
             }
-            let session = try JSONSerialization.jsonObject(with: await write(taskURL(target, "/attachments/createUploadSession"), "POST",
-                ["attachmentInfo": ["attachmentType": "file", "name": file.name, "size": bytes.count]])) as? [String: Any]
-            guard let upload = (session?["uploadUrl"] as? String).flatMap(URL.init(string:)) else {
-                throw GraphError("Microsoft didn't take the file “\(file.name)”.")
+        }
+        let session = try JSONSerialization.jsonObject(with: await write(taskURL(task, "/attachments/createUploadSession"), "POST",
+            ["attachmentInfo": ["attachmentType": "file", "name": upload.name, "size": bytes.count]])) as? [String: Any]
+        guard let url = (session?["uploadUrl"] as? String).flatMap(URL.init(string:)) else {
+            throw GraphError("Microsoft didn't take the file “\(upload.name)”.")
+        }
+        var start = 0
+        while start < bytes.count {
+            let end = min(start + 3_276_800, bytes.count)
+            var request = URLRequest(url: url)   // signed already: no Authorization header
+            request.httpMethod = "PUT"
+            request.setValue("bytes \(start)-\(end - 1)/\(bytes.count)", forHTTPHeaderField: "Content-Range")
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            let (_, response) = try await URLSession.shared.upload(for: request, from: bytes[start..<end])
+            guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
+                throw GraphError("Couldn't upload “\(upload.name)”.")
             }
-            var start = 0
-            while start < bytes.count {
-                let end = min(start + 3_276_800, bytes.count)
-                var request = URLRequest(url: upload)   // signed already: no Authorization header
-                request.httpMethod = "PUT"
-                request.setValue("bytes \(start)-\(end - 1)/\(bytes.count)", forHTTPHeaderField: "Content-Range")
-                request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-                let (_, response) = try await URLSession.shared.upload(for: request, from: bytes[start..<end])
-                guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
-                    throw GraphError("Couldn't copy the file “\(file.name)”.")
-                }
-                start = end
-            }
+            start = end
         }
     }
 

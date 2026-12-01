@@ -144,3 +144,11 @@ extension Calendar {
         dateInterval(of: .weekOfYear, for: date)!.start
     }
 }
+
+/// Who is signed in, for the account button and Settings. Refreshed about once a day.
+struct Profile: Codable, Equatable, Sendable {
+    var name: String
+    var email: String
+    var photo: Data?   // a small JPEG
+    var fetched: Date
+}

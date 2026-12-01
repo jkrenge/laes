@@ -47,6 +47,43 @@ func renderMarkdown(_ text: String) -> AttributedString {
     return out
 }
 
+/// A line that is only a link to a note's attached file: `![photo.jpg](attachments/…)` for an image, shown inline,
+/// `[Contract.pdf](attachments/…)` for any other file, shown as a tile.
+struct NoteAttachment: Equatable {
+    var label: String
+    var path: String
+    var isImage: Bool
+
+    init?(line: String) {
+        let line = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isImage = line.hasPrefix("![")
+        guard line.hasPrefix("[") || isImage, line.hasSuffix(")"), let split = line.range(of: "](attachments/") else { return nil }
+        label = String(line[line.index(line.startIndex, offsetBy: isImage ? 2 : 1)..<split.lowerBound])
+        path = String(line[line.index(split.lowerBound, offsetBy: 2)..<line.index(before: line.endIndex)])
+        self.isImage = isImage
+        guard !label.contains("]"), !path.contains(where: \.isWhitespace), !path.contains(")") else { return nil }
+    }
+
+    /// The Markdown for an attached file, on a line of its own.
+    static func markdown(label: String, path: String, isImage: Bool) -> String {
+        (isImage ? "!" : "") + "[\(label.replacing("]", with: ")"))](\(path))"
+    }
+
+    /// "attachments/2026-11-30-153012-Venue-contract.pdf": dated, without spaces, so the link holds; numbered ("…-2.pdf")
+    /// while `taken`, as photos picked together share a name and a second.
+    static func path(for name: String, at date: Date = .now, taken: (String) -> Bool = { _ in false }) -> String {
+        let stamp = date.formatted(.iso8601.year().month().day().dateSeparator(.dash).time(includingFractionalSeconds: false).timeSeparator(.omitted))
+            .replacing("T", with: "-")
+        let safe = String(name.map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_" ? $0 : "-" }) as NSString
+        var path = "attachments/\(stamp)-\(safe)", n = 1
+        while taken(path) {
+            n += 1
+            path = "attachments/\(stamp)-\(safe.deletingPathExtension)-\(n)" + (safe.pathExtension.isEmpty ? "" : ".\(safe.pathExtension)")
+        }
+        return path
+    }
+}
+
 /// A line as it reads, without its Markdown: "- [ ] **Call** [Ana](…)" is "Call Ana".
 func plainMarkdown(_ line: String) -> String {
     String(inlineMarkdown(MarkdownLine(line).body).characters).trimmingCharacters(in: .whitespaces)
@@ -76,8 +113,19 @@ func inlineMarkdown(_ text: String) -> AttributedString {
         underlined.underlineStyle = .single
         out += underlined + parse(String(piece[end.upperBound...]))
     }
+    // Addresses typed as plain text open too, in any app's scheme (downlight:///…), not only the web.
+    let plain = String(out.characters)
+    for match in bareLink.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
+        guard let range = Range(match.range, in: plain), let url = URL(string: String(plain[range])) else { continue }
+        let lower = out.characters.index(out.startIndex, offsetBy: plain.distance(from: plain.startIndex, to: range.lowerBound))
+        let upper = out.characters.index(lower, offsetBy: plain[range].count)
+        if out[lower..<upper].runs.allSatisfy({ $0.link == nil }) { out[lower..<upper].link = url }
+    }
     return out
 }
+
+/// An address in plain text: any scheme followed by "//" (https://, downlight:///…), or mailto: and tel:.
+nonisolated(unsafe) let bareLink = try! NSRegularExpression(pattern: #"\b(?:[a-zA-Z][a-zA-Z0-9+.-]*://|mailto:|tel:)[^\s<>"'()\[\]]+(?<![.,;:!?])"#)
 
 #if os(iOS)
 /// A note for reading on iPhone and iPad, a row per line: a list item's wrapped lines start under its text,
@@ -89,7 +137,7 @@ struct MarkdownReader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { index, raw in
-                row(index, MarkdownLine(raw))
+                if let file = NoteAttachment(line: raw) { NoteAttachmentView(file: file) } else { row(index, MarkdownLine(raw)) }
             }
         }
     }
@@ -126,6 +174,39 @@ struct MarkdownReader: View {
         case .number(let n): Text(n + ".").monospacedDigit().foregroundStyle(Color.brandText)
         default: Text("•").foregroundStyle(Color.brandText)
         }
+    }
+}
+/// A note's attached file while reading: an image at the note's width, any other file as a tile. Tapping previews it.
+struct NoteAttachmentView: View {
+    @Environment(AppStore.self) private var store
+    let file: NoteAttachment
+    @State private var image: CGImage?
+    @State private var missing = false
+    @State private var preview: URL?
+
+    var body: some View {
+        Button { Task { preview = await store.noteAttachment(file.path) } } label: {
+            if !file.isImage || missing {
+                FilePage(name: file.label, detail: missing ? "Not available offline" : nil)
+            } else if let image {
+                Image(decorative: image, scale: 1).resizable().scaledToFit()
+                    .frame(maxHeight: 320, alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            } else {
+                RoundedRectangle(cornerRadius: 8).fill(Color.subtle.opacity(0.12)).frame(height: 160)
+                    .overlay { ProgressView() }
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 4)
+        .accessibilityLabel(file.label)
+        .accessibilityHint("Opens a preview")
+        .task(id: file.path) {
+            guard file.isImage else { return }
+            if let url = await store.noteAttachment(file.path) { image = await thumbnail(of: url, pixels: 1600) }
+            missing = image == nil
+        }
+        .quickLookPreview($preview)
     }
 }
 #endif
