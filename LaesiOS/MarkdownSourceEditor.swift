@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// A note's Markdown while editing on iPhone and iPad, in a fixed-width font. A list item's wrapped lines start
 /// under its text, not under its marker. Selection is in UTF-16, as UIKit counts.
@@ -7,9 +8,10 @@ struct MarkdownSourceEditor: UIViewRepresentable {
     @Binding var text: String
     @Binding var selection: NSRange
     @Binding var isFocused: Bool
+    var onPasteFiles: (([Upload]) -> Void)?   // an image or file pasted, not text
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        let view = PastingTextView()
         view.delegate = context.coordinator
         view.backgroundColor = .clear
         view.textContainerInset = .zero
@@ -22,6 +24,7 @@ struct MarkdownSourceEditor: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
+        (view as? PastingTextView)?.onPasteFiles = onPasteFiles
         context.coordinator.updating = true   // what follows changes the view, not the bindings
         defer { context.coordinator.updating = false }
         if view.text != text, view.markedTextRange == nil {
@@ -75,5 +78,27 @@ struct MarkdownSourceEditor: UIViewRepresentable {
 
         func textViewDidBeginEditing(_ view: UITextView) { if !updating, !parent.isFocused { parent.isFocused = true } }
         func textViewDidEndEditing(_ view: UITextView) { if !updating, parent.isFocused { parent.isFocused = false } }
+    }
+}
+
+/// Pasting an image or a copied file attaches it; text pastes as usual.
+final class PastingTextView: UITextView {
+    var onPasteFiles: (([Upload]) -> Void)?
+
+    /// Text with images in it (copied from Notes, say) pastes the text, then attaches the images after it.
+    override func paste(_ sender: Any?) {
+        let board = UIPasteboard.general
+        guard board.hasStrings else {
+            let files = Upload.fromClipboard()
+            return files.isEmpty ? super.paste(sender) : onPasteFiles?(files) ?? ()
+        }
+        let images = board.hasImages ? (board.images ?? []).compactMap { $0.jpegData(compressionQuality: 0.9) }.map { Upload(name: nil, data: $0, type: .jpeg) } : []
+        super.paste(sender)
+        if !images.isEmpty { DispatchQueue.main.async { self.onPasteFiles?(images) } }   // after the pasted text is in the binding
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(paste(_:)), UIPasteboard.general.hasImages { return true }
+        return super.canPerformAction(action, withSender: sender)
     }
 }

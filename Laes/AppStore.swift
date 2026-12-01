@@ -19,10 +19,16 @@ final class AppStore {
     var isSyncing = false
     /// Changes sent straight to Microsoft that the window waits on, for the toolbar's spinner.
     private(set) var working: [String] = []
+    @ObservationIgnored private var spans: [(label: String, span: Trace.Span)] = []
     var errorMessage: String?
     var lastSync: Date?
     /// Subtasks by task id, filled in as tasks are opened.
     var checklists: [String: [ChecklistItem]] = [:]
+    /// Files attached to tasks, by task id, filled in as tasks are opened; and names still uploading.
+    var taskFiles: [String: [TaskFile]] = [:]
+    var uploading: [String: [String]] = [:]
+    @ObservationIgnored var sendingNoteFiles = false
+    var profile: Profile?
     var isOffline = false
     /// Task edits not yet sent to Microsoft, oldest first.
     private(set) var pending: [PendingEdit] = []
@@ -225,11 +231,13 @@ final class AppStore {
     }
 
     func shiftWeeks(_ n: Int) {
+        Trace.ui("Change week", n < 0 ? "back" : "forward")
         weekStart = Calendar.laes.date(byAdding: .day, value: 7 * n, to: weekStart)!
         Task { await refresh() }
     }
 
     func goToToday() {
+        Trace.ui("Change week", "today")
         weekStart = Calendar.laes.weekStart(for: .now)
         Task { await refresh() }
     }
@@ -253,6 +261,9 @@ final class AppStore {
         isSignedIn = false
         pending = []
         checklists = [:]
+        taskFiles = [:]
+        profile = nil
+        Self.removeAttachmentCaches()
         (completedTasks, completedSince) = ([], nil)
         (farEvents, farEventsLoaded) = ([], nil)
         notes = []
@@ -292,10 +303,12 @@ final class AppStore {
         let task = Task {
             while wantsFlush || wantsFetch {
                 wantsFlush = false
-                let sent = await flush()
+                let sent = await Trace.measure("Sync", "send edits") { await flush() }
                 if wantsFetch {
                     wantsFetch = false
-                    if sent { await reload() }
+                    if sent { await Trace.measure("Sync", "reload") { await reload() } }
+                    if sent { await sendNoteFiles() }   // files added to notes while offline, or whose upload failed
+                    if sent { await refreshProfile() }
                 }
             }
             runner = nil
@@ -435,7 +448,7 @@ final class AppStore {
     func addEvent(title: String, start: Date, minutes: Int = 60) async -> CalendarEvent? {
         let end = start.addingTimeInterval(Double(minutes) * 60)
         var event = CalendarEvent(id: UUID().uuidString, title: title, start: start, end: end, categories: [ownCategory], isPrivate: true)
-        working.append("Creating meeting"); defer { finish("Creating meeting") }
+        begin("Creating meeting"); defer { finish("Creating meeting") }
         do {
             if isSignedIn { event = try await GraphClient(auth: auth).createEvent(title: title, start: start, end: end) }
             events.append(event)
@@ -461,7 +474,7 @@ final class AppStore {
 
     func deleteEvent(_ event: CalendarEvent) async {
         guard event.isOwn else { return }
-        working.append("Deleting meeting"); defer { finish("Deleting meeting") }
+        begin("Deleting meeting"); defer { finish("Deleting meeting") }
         do {
             if isSignedIn { try await GraphClient(auth: auth).deleteEvent(event) }
             events.removeAll { $0.id == event.id }
@@ -543,7 +556,7 @@ final class AppStore {
 
     func deleteNote(_ note: Note) async {
         guard !note.isSettings else { return }   // read-only; it would come back with the next change anyway
-        working.append("Deleting note"); defer { finish("Deleting note") }
+        begin("Deleting note"); defer { finish("Deleting note") }
         do {
             if isSignedIn, !note.tag.isEmpty { try await GraphClient(auth: auth).deleteNote(name: note.name) }
             notes.removeAll { $0.name == note.name }
@@ -715,7 +728,7 @@ final class AppStore {
     func addList(_ name: String) async {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        working.append("Creating list"); defer { finish("Creating list") }
+        begin("Creating list"); defer { finish("Creating list") }
         do {
             taskLists.append(isSignedIn ? try await GraphClient(auth: auth).createList(name: name) : TaskList(id: UUID().uuidString, name: name))
             persist()
@@ -727,7 +740,7 @@ final class AppStore {
     func renameList(_ list: TaskList, to name: String) async {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != list.name else { return }
-        working.append("Renaming list"); defer { finish("Renaming list") }
+        begin("Renaming list"); defer { finish("Renaming list") }
         do {
             if isSignedIn { try await GraphClient(auth: auth).renameList(list, to: name) }
             if let index = taskLists.firstIndex(where: { $0.id == list.id }) { taskLists[index].name = name }
@@ -740,7 +753,7 @@ final class AppStore {
 
     /// Deletes the list and all its tasks, here and at Microsoft.
     func deleteList(_ list: TaskList) async {
-        working.append("Deleting list"); defer { finish("Deleting list") }
+        begin("Deleting list"); defer { finish("Deleting list") }
         await sendPending()   // so no queued edit is left pointing at a list that is gone
         do {
             if isSignedIn { try await GraphClient(auth: auth).deleteList(list) }
@@ -753,8 +766,15 @@ final class AppStore {
         }
     }
 
+    /// An operation the UI waits on: shown as a spinner, and timed.
+    private func begin(_ label: String) {
+        working.append(label)
+        spans.append((label, Trace.Span("Operation", label)))
+    }
+
     private func finish(_ label: String) {
         if let index = working.firstIndex(of: label) { working.remove(at: index) }
+        if let index = spans.firstIndex(where: { $0.label == label }) { spans.remove(at: index).span.end() }
     }
 
     /// Reorders the lists as shown (hidden private lists keep to the end). Shared through the settings note.
@@ -983,6 +1003,8 @@ final class AppStore {
 
     private func persist() {
         guard isSignedIn else { return }
+        let span = Trace.Span("Save locally")
+        defer { span.end() }
         do {
             try Disk.save(pending, to: "outbox.json")
             try Disk.save(TaskSnapshot(tasks: tasks, taskLists: taskLists, categoryColors: categoryColors,
@@ -992,8 +1014,17 @@ final class AppStore {
         }
     }
 
+    /// The name, address and photo, fetched again once a day.
+    private func refreshProfile() async {
+        guard isSignedIn, (profile?.fetched).map({ Date.now.timeIntervalSince($0) > 86_400 }) ?? true,
+              let fresh = try? await GraphClient(auth: auth).profile() else { return }
+        profile = fresh
+        try? Disk.save(fresh, to: "profile.json")
+    }
+
     private func loadCache() {
         pending = Disk.loadList(PendingEdit.self, from: "outbox.json") ?? []
+        profile = Disk.load(Profile.self, from: "profile.json")
         notes = Disk.loadList(Note.self, from: "notes.json") ?? []
         if let saved = Disk.load(TaskSnapshot.self, from: "tasks.json") {
             (tasks, taskLists, categoryColors, checklists, lastSync) =

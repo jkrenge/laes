@@ -47,7 +47,10 @@ struct RootView: View {
     @State private var tab = 0
 
     var body: some View {
-        TabView(selection: $tab) {
+        TabView(selection: Binding(get: { tab }, set: { new in
+            Trace.ui("Switch tab", ["calendar", "tasks", "notes"][new])   // from the tap, so it includes the update
+            tab = new
+        })) {
             Tab("Calendar", systemImage: "calendar", value: 0) {
                 NavigationStack { CalendarScreen().appToolbar() }
             }
@@ -163,7 +166,7 @@ private struct AppToolbar: ViewModifier {
     }
 }
 
-/// Sync state, settings, then the private toggle, which stays the rightmost item. A screen with buttons of its own
+/// Settings (a spinner in its place while refreshing, a mark on it while offline), then the private toggle, which stays the rightmost item. A screen with buttons of its own
 /// at the top right puts these after them.
 struct AppToolbarItems: ToolbarContent {
     @Environment(AppStore.self) private var store
@@ -171,20 +174,31 @@ struct AppToolbarItems: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
-            if store.isOffline || !store.pending.isEmpty {
-                Image(systemName: store.isOffline ? "wifi.slash" : "arrow.up.circle")
-                    .foregroundStyle(Color.subtle)
-                    .accessibilityLabel(store.isOffline ? "Offline, \(store.pending.count) changes to send" : "Sending changes")
-            } else if store.isSyncing || !store.working.isEmpty {
+            if store.isSyncing || !store.working.isEmpty {   // takes the gear's place while it runs
                 ProgressView().accessibilityLabel(store.working.last.map { "\($0)…" } ?? "Refreshing")
+            } else {
+                Button { showsSettings = true } label: {
+                    Image(systemName: "gearshape").accessibilityLabel("Settings")   // a Label in the toolbar drops overlays
+                        .overlay(alignment: .topTrailing) {   // a reply to feedback is unread
+                            if FeedbackInbox.shared.unread { Circle().fill(Color.red).frame(width: 7, height: 7).offset(x: 3, y: -2) }
+                        }
+                        .overlay(alignment: .bottomTrailing) {   // offline: edits wait in the local queue, Settings says so
+                            if store.isOffline {
+                                Image(systemName: "wifi.slash").font(.system(size: 7, weight: .bold)).foregroundStyle(.white)
+                                    .frame(width: 13, height: 13).background(Color.subtle, in: Circle()).offset(x: 5, y: 4)
+                            }
+                        }
+                }
+                .accessibilityValue([FeedbackInbox.shared.unread ? "New reply to your feedback" : nil, store.isOffline ? "Offline" : nil]
+                    .compactMap { $0 }.joined(separator: ", "))
             }
-            Button("Settings", systemImage: "gearshape") { showsSettings = true }
-                .sheet(isPresented: $showsSettings, onDismiss: {
-                    UserDefaults.standard.set(UserDefaults.standard.string(forKey: "accent"), forKey: "accentShown")
-                }) { SettingsView() }
             Button { store.showPrivate.toggle() } label: {
                 Label(store.showPrivate ? "Hide Private" : "Show Private", systemImage: store.showPrivate ? "eye" : "eye.slash")
             }
+            // on the eye, not the gear: a refresh swaps the gear out and would close the sheet
+            .sheet(isPresented: $showsSettings, onDismiss: {
+                UserDefaults.standard.set(UserDefaults.standard.string(forKey: "accent"), forKey: "accentShown")
+            }) { SettingsView() }
         }
     }
 }

@@ -71,6 +71,7 @@ import SwiftUI
 @MainActor @Observable final class SearchModel {
     var query = "" {
         didSet {
+            Trace.ui("Search", "results")
             (pickedID, isShown) = (nil, true)
             ask.stop()   // typing again: the results again
             if !query.isEmpty { ask.prewarm() }   // the model loads while the question is typed

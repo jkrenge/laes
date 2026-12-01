@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import QuickLookUI
 import SwiftUI
 
 /// The formatting a note offers on the Mac, with its ⌘ shortcut.
@@ -77,6 +78,7 @@ enum NoteFormat: CaseIterable, Identifiable {
 
     var showsPill: Bool { anchor != nil && (hasSelection || commandHeld || pinned) }
     func apply(_ format: NoteFormat) { textView?.apply(format) }
+    func attach(_ uploads: [Upload]) { textView?.insertAttachments(uploads, at: nil) }
 }
 
 /// A note's Markdown, styled as it is typed: bold looks bold, with its ** still there, dimmed. Read-only until
@@ -86,6 +88,8 @@ struct MarkdownEditor: NSViewRepresentable {
     @Binding var isEditing: Bool
     let model: MarkdownEditorModel
     var topInset: CGFloat = 56   // the text starts below the floating buttons, or beside them when less; it scrolls under them
+    var attachFiles: ([Upload]) -> String? = { _ in nil }   // uploads the files; the Markdown to put in the note
+    var loadAttachment: (String) async -> URL? = { _ in nil }   // a note's file on disk, by its path
     @Environment(\.isEnabled) private var isEnabled
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -125,6 +129,9 @@ struct MarkdownEditor: NSViewRepresentable {
             if held { coordinator.parent.model.pinned = true }
             coordinator.updatePill()
         }
+        textView.attachFiles = { coordinator.parent.attachFiles($0) }
+        textView.loadAttachment = { await coordinator.parent.loadAttachment($0) }
+        textView.registerForDraggedTypes([.fileURL])
         model.textView = textView
         scroll.documentView = textView
         scroll.contentView.postsBoundsChangedNotifications = true
@@ -197,6 +204,15 @@ struct MarkdownEditor: NSViewRepresentable {
             return range.length
         }
 
+        /// Room under an attached file's line for its image or tile, drawn there by the text view.
+        func layoutManager(_ manager: NSLayoutManager, paragraphSpacingAfterGlyphAt glyphIndex: Int, withProposedLineFragmentRect rect: NSRect) -> CGFloat {
+            guard let storage = manager.textStorage, storage.length > 0 else { return 0 }
+            let index = min(manager.characterIndexForGlyph(at: glyphIndex), storage.length - 1)
+            guard storage.attribute(.markdownAttachment, at: index, effectiveRange: nil) != nil else { return 0 }
+            let isImage = storage.attribute(.markdownAttachmentImage, at: index, effectiveRange: nil) != nil
+            return (isImage ? MarkdownStyler.imageHeight : MarkdownStyler.fileHeight) + 12
+        }
+
         func updatePill() {
             guard let textView, textView.isEditable else {
                 parent.model.anchor = nil
@@ -227,6 +243,7 @@ final class MarkdownTextView: NSTextView {
         super.draw(dirtyRect)
         guard let manager = layoutManager, let container = textContainer, let storage = textStorage else { return }
         let visible = manager.characterRange(forGlyphRange: manager.glyphRange(forBoundingRect: visibleRect, in: container), actualGlyphRange: nil)
+        drawAttachments(in: visible)
         let color = NSColor(Color.brandText)
         storage.enumerateAttribute(.markdownTask, in: visible) { value, range, _ in
             guard let done = value as? Bool else { return }
@@ -241,6 +258,194 @@ final class MarkdownTextView: NSTextView {
             let rect = NSRect(x: origin.x + line.midX - box.size.width / 2, y: origin.y + baseline - font.capHeight / 2 - box.size.height / 2,
                               width: box.size.width, height: box.size.height)
             box.draw(in: rect)
+        }
+    }
+
+    // MARK: Attached files
+
+    var attachFiles: (([Upload]) -> String?)?
+    var loadAttachment: ((String) async -> URL?)?
+    private var attachmentImages: [String: NSImage] = [:]
+    private var attachmentLoading: Set<String> = []
+    private var attachmentFailed: Set<String> = []   // couldn't load (offline, say): a click tries again
+    private var attachmentRects: [(rect: NSRect, path: String)] = []   // where each was drawn, for clicks
+
+    /// An attached image at up to the note's width under its line, a file as a tile; its line is hidden out of editing.
+    private func drawAttachments(in visible: NSRange) {
+        guard let manager = layoutManager, let container = textContainer, let storage = textStorage else { return }
+        attachmentRects = []
+        let origin = textContainerOrigin
+        storage.enumerateAttribute(.markdownAttachment, in: visible) { value, range, _ in
+            guard let path = value as? String else { return }
+            let isImage = storage.attribute(.markdownAttachmentImage, at: range.location, effectiveRange: nil) != nil
+            let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let line = manager.lineFragmentUsedRect(forGlyphAt: max(NSMaxRange(glyphs) - 1, glyphs.location), effectiveRange: nil)
+            let top = origin.y + line.maxY + 4, left = origin.x + container.lineFragmentPadding
+            let width = container.size.width - container.lineFragmentPadding * 2
+            if isImage, let image = attachmentImages[path] {
+                let scale = min(1, width / max(image.size.width, 1), MarkdownStyler.imageHeight / max(image.size.height, 1))
+                let rect = NSRect(x: left, y: top, width: image.size.width * scale, height: image.size.height * scale)
+                NSGraphicsContext.saveGraphicsState()
+                NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).addClip()
+                image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                NSGraphicsContext.restoreGraphicsState()
+                attachmentRects.append((rect, path))
+            } else if isImage {
+                let rect = NSRect(x: left, y: top, width: min(width, 320), height: MarkdownStyler.imageHeight)
+                NSColor.quaternaryLabelColor.setFill()
+                NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
+                if attachmentFailed.contains(path) {
+                    let message = "Couldn't load the image. Click to try again." as NSString
+                    let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]
+                    let size = message.size(withAttributes: attributes)
+                    message.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2), withAttributes: attributes)
+                    attachmentRects.append((rect, path))
+                } else if !attachmentLoading.contains(path) {
+                    attachmentLoading.insert(path)
+                    Task { @MainActor in
+                        if let url = await loadAttachment?(path), let image = await thumbnail(of: url, pixels: 1600) {
+                            attachmentImages[path] = NSImage(cgImage: image, size: .zero)
+                        } else {
+                            attachmentFailed.insert(path)
+                        }
+                        attachmentLoading.remove(path)
+                        needsDisplay = true
+                    }
+                }
+            } else {
+                let name = (storage.string as NSString).substring(with: range)
+                let label = NoteAttachment(line: name)?.label ?? name
+                attachmentRects.append((drawFileTile(label, at: NSPoint(x: left, y: top), maxWidth: width), path))
+            }
+        }
+    }
+
+    /// A page with the file's extension and its name, framed, as in a task's files.
+    private func drawFileTile(_ name: String, at point: NSPoint, maxWidth: CGFloat) -> NSRect {
+        let nameAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]
+        let nameWidth = min((name as NSString).size(withAttributes: nameAttributes).width, max(maxWidth - 60, 40), 260)
+        let tile = NSRect(x: point.x, y: point.y, width: nameWidth + 58, height: MarkdownStyler.fileHeight)
+        NSColor.separatorColor.setStroke()
+        let frame = NSBezierPath(roundedRect: tile.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        frame.lineWidth = 1
+        frame.stroke()
+        let page = NSRect(x: tile.minX + 8, y: tile.minY + 6, width: 30, height: 36)
+        NSColor.tertiaryLabelColor.setStroke()
+        NSBezierPath(roundedRect: page, xRadius: 4, yRadius: 4).stroke()
+        let ext = ((name as NSString).pathExtension.isEmpty ? "file" : (name as NSString).pathExtension).uppercased() as NSString
+        let extAttributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 8, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor]
+        let extSize = ext.size(withAttributes: extAttributes)
+        ext.draw(at: NSPoint(x: page.midX - min(extSize.width, page.width - 4) / 2, y: page.maxY - extSize.height - 3), withAttributes: extAttributes)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingMiddle
+        (name as NSString).draw(in: NSRect(x: page.maxX + 10, y: tile.midY - 9, width: nameWidth, height: 18),
+                                withAttributes: nameAttributes.merging([.paragraphStyle: paragraph]) { $1 })
+        return tile
+    }
+
+    private func attachment(at point: NSPoint) -> String? {
+        attachmentRects.first { $0.rect.contains(point) }?.path
+    }
+
+    /// In Quick Look, not the file's own app: a note's folder could hold a script or an app.
+    private func openAttachment(_ path: String) {
+        if attachmentFailed.remove(path) != nil { return needsDisplay = true }   // the click tries loading again
+        Task { @MainActor in
+            guard let url = await loadAttachment?(path), let panel = QLPreviewPanel.shared() else { return }
+            previewURL = url
+            window?.makeFirstResponder(self)   // Quick Look asks the responder chain for its items
+            if panel.isVisible { panel.reloadData() } else { panel.makeKeyAndOrderFront(nil) }
+        }
+    }
+
+    private var previewURL: URL?
+
+    // Quick Look calls these on the main thread; AppKit declares them nonisolated.
+    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { MainActor.assumeIsolated { previewURL != nil } }
+    nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { MainActor.assumeIsolated { panel.dataSource = self } }
+    nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel!) { MainActor.assumeIsolated { panel.dataSource = nil } }
+
+    /// Uploads the files and puts their links on lines of their own at `index` (the cursor when nil).
+    func insertAttachments(_ uploads: [Upload], at index: Int?) {
+        guard isSelectable, let markdown = attachFiles?(uploads) else { return }   // not selectable: disabled, read-only
+        let text = string as NSString
+        let at = min(index ?? (isEditable ? selectedRange().location : text.length), text.length)
+        let before = at > 0 && text.character(at: at - 1) != 10 ? "\n" : ""
+        let after = at < text.length && text.character(at: at) == 10 ? "" : "\n"
+        let insert = before + markdown + after
+        let cursor = at + (insert as NSString).length
+        if isEditable {
+            replace(NSRange(location: at, length: 0), with: insert, cursor: cursor)
+        } else {   // reading: no undo, but saved like a ticked to-do
+            textStorage?.replaceCharacters(in: NSRange(location: at, length: 0), with: insert)
+            onToggleTask?()
+        }
+    }
+
+    private static func droppedFiles(_ board: NSPasteboard) -> [URL] {
+        board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        !isSelectable || Self.droppedFiles(sender.draggingPasteboard).isEmpty ? super.draggingEntered(sender) : .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        !isSelectable || Self.droppedFiles(sender.draggingPasteboard).isEmpty ? super.draggingUpdated(sender) : .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = isSelectable ? Self.droppedFiles(sender.draggingPasteboard) : []
+        guard !urls.isEmpty else { return super.performDragOperation(sender) }
+        // At the line dropped on: after it, so a drop never splits a line.
+        let index = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+        let line = (string as NSString).lineRange(for: NSRange(location: min(index, (string as NSString).length), length: 0))
+        insertAttachments(urls.compactMap(Upload.init(url:)), at: NSMaxRange(line))
+        return true
+    }
+
+    /// An image or a copied file attaches; text pastes as usual.
+    override func paste(_ sender: Any?) {
+        let board = NSPasteboard.general
+        if board.availableType(from: [.string]) == nil || !Self.droppedFiles(board).isEmpty, case let files = Upload.fromClipboard(), !files.isEmpty {
+            return insertAttachments(files, at: nil)
+        }
+        super.paste(sender)
+    }
+
+    /// A plain-text view turns Paste off when the clipboard has no text: on for an image or a copied file too.
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), isEditable, !Upload.fromClipboardIsEmpty { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard isSelectable else { return super.menu(for: event) }   // disabled: the settings note, read-only
+        let menu = super.menu(for: event) ?? NSMenu()
+        let point = convert(event.locationInWindow, from: nil)
+        let index = characterIndexForInsertion(at: point)
+        let lineEnd = NSMaxRange((string as NSString).lineRange(for: NSRange(location: min(index, (string as NSString).length), length: 0)))
+        var items: [NSMenuItem] = []
+        if let path = attachment(at: point) {
+            items.append(MenuAction("Open Attachment") { [weak self] in self?.openAttachment(path) }.item)
+        }
+        items.append(MenuAction("Attach File…", key: "a", modifiers: [.command, .shift]) { [weak self] in self?.chooseFiles(at: lineEnd) }.item)
+        if !Upload.fromClipboardIsEmpty {
+            items.append(MenuAction("Attach from Clipboard") { [weak self] in self?.insertAttachments(Upload.fromClipboard(), at: lineEnd) }.item)
+        }
+        menu.insertItem(.separator(), at: 0)
+        for item in items.reversed() { menu.insertItem(item, at: 0) }
+        return menu
+    }
+
+    func chooseFiles(at index: Int?) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        guard let window else { return }
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard response == .OK else { return }
+            self?.insertAttachments(panel.urls.compactMap(Upload.init(url:)), at: index)
         }
     }
 
@@ -269,6 +474,9 @@ final class MarkdownTextView: NSTextView {
 
     /// A double-click anywhere starts editing right there; single clicks still select, for copying, or tick a to-do.
     override func mouseDown(with event: NSEvent) {
+        if let path = attachment(at: convert(event.locationInWindow, from: nil)), !isEditable || event.clickCount == 2 || attachmentFailed.contains(path) {
+            return openAttachment(path)   // reading: a click opens it; editing: a double-click
+        }
         if !isEditable, isSelectable, event.clickCount == 1, let box = taskBox(at: convert(event.locationInWindow, from: nil)) {
             return toggleTask(box)
         }
@@ -546,6 +754,8 @@ enum MarkdownStyler {
     private static let list = pattern(#"^ *([-*+] \[[ xX]\]|[-*+]|\d+\.)(?= )"#)
     private static let task = pattern(#"^ *([-*+] )(\[([ xX])\])(?= )"#)
     private static let item = pattern(#"^( *)([-*+] \[[ xX]\] |[-*+] |\d+\. )"#)
+    private static let attachment = pattern(#"^ *(!?\[)([^\]\n]*)(\]\((attachments/[^)\s]+)\)) *$"#)
+    static let imageHeight: CGFloat = 220, fileHeight: CGFloat = 48
 
     /// `editing`: the marks show, so a list item's wrapped lines line up after more of them.
     static func style(_ storage: NSTextStorage, editing: Bool = true) {
@@ -585,9 +795,19 @@ enum MarkdownStyler {
                                    .backgroundColor: NSColor.quaternaryLabelColor], range: $0.range(at: 2))
             dim($0.range(at: 1)); dim($0.range(at: 3))
         }
-        each(link) {
-            storage.addAttribute(.foregroundColor, value: NSColor.linkColor, range: $0.range(at: 2))
-            dim($0.range(at: 1)); dim($0.range(at: 3))
+        // Links open on a click when reading; while editing a click puts the cursor in them.
+        var linked: [NSRange] = []
+        each(link) { match in
+            linked.append(match.range)
+            storage.addAttribute(.foregroundColor, value: NSColor.linkColor, range: match.range(at: 2))
+            let target = (text as NSString).substring(with: match.range(at: 3)).dropFirst(2).dropLast()
+            if !editing, let url = URL(string: String(target)), url.scheme != nil { storage.addAttribute(.link, value: url, range: match.range(at: 2)) }
+            dim(match.range(at: 1)); dim(match.range(at: 3))
+        }
+        bareLink.enumerateMatches(in: text, range: all) { match, _, _ in
+            guard let match, !linked.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) else { return }
+            storage.addAttribute(.foregroundColor, value: NSColor.linkColor, range: match.range)
+            if !editing, let url = URL(string: (text as NSString).substring(with: match.range)) { storage.addAttribute(.link, value: url, range: match.range) }
         }
         each(list) { storage.addAttribute(.foregroundColor, value: NSColor(Color.brandText), range: $0.range(at: 1)) }
         // A list item's wrapped lines start where its text does, past the marker (a to-do's "- " is hidden out of editing).
@@ -597,6 +817,20 @@ enum MarkdownStyler {
             let hanging = paragraph.mutableCopy() as! NSMutableParagraphStyle
             hanging.headIndent = (String(repeating: " ", count: match.range(at: 1).length) + shown as NSString).size(withAttributes: [.font: font]).width
             storage.addAttribute(.paragraphStyle, value: hanging, range: (text as NSString).paragraphRange(for: match.range))
+        }
+        // A line that is only an attached file: drawn under the line (see MarkdownTextView), which is hidden out of editing.
+        each(attachment) { match in
+            let isImage = (text as NSString).substring(with: match.range(at: 1)).hasPrefix("!")
+            // The room for the file under the line comes from the layout manager's delegate (paragraphSpacingAfter).
+            storage.addAttribute(.markdownAttachment, value: (text as NSString).substring(with: match.range(at: 4)), range: (text as NSString).paragraphRange(for: match.range))
+            if isImage { storage.addAttribute(.markdownAttachmentImage, value: true, range: (text as NSString).paragraphRange(for: match.range)) }
+            if editing {
+                storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: match.range(at: 2))
+            } else {
+                // Tiny and clear rather than without glyphs: a line of hidden glyphs loses the room reserved under it.
+                storage.removeAttribute(.markdownSyntax, range: match.range)
+                storage.addAttributes([.font: NSFont.systemFont(ofSize: 1), .foregroundColor: NSColor.clear], range: (text as NSString).paragraphRange(for: match.range))
+            }
         }
         each(task) {
             if editing {
@@ -631,5 +865,27 @@ enum MarkdownStyler {
 extension NSAttributedString.Key {
     static let markdownSyntax = NSAttributedString.Key("laes.markdownSyntax")   // a mark, hidden out of editing
     static let markdownTask = NSAttributedString.Key("laes.markdownTask")   // a to-do box: true when done
+    static let markdownAttachment = NSAttributedString.Key("laes.markdownAttachment")   // an attached file's line: its path
+    static let markdownAttachmentImage = NSAttributedString.Key("laes.markdownAttachmentImage")
+}
+/// A menu item that runs a closure.
+private final class MenuAction: NSObject {
+    let item: NSMenuItem
+    private let action: () -> Void
+
+    init(_ title: String, key: String = "", modifiers: NSEvent.ModifierFlags = [], _ action: @escaping () -> Void) {
+        self.action = action
+        item = NSMenuItem(title: title, action: #selector(run), keyEquivalent: key)
+        super.init()
+        item.keyEquivalentModifierMask = modifiers
+        item.target = self
+        item.representedObject = self   // the item keeps its target alive
+    }
+
+    @objc private func run() { action() }
+}
+extension MarkdownTextView: QLPreviewPanelDataSource {
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewURL == nil ? 0 : 1 }
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! { previewURL as NSURL? }
 }
 #endif

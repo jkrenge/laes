@@ -16,9 +16,9 @@ struct SettingsView: View {
 
     enum Pane: String, CaseIterable, Identifiable {
         #if os(macOS)
-        case general = "General", agent = "Agent", notifications = "Notifications", privateGroup = "Private Group", icon = "App Icon", about = "About & Legal"
+        case general = "General", agent = "Agent", notifications = "Notifications", privateGroup = "Private Group", icon = "App Icon", feedback = "Feedback", about = "About & Legal"
         #else
-        case general = "General", notifications = "Notifications", privateGroup = "Private Group", icon = "App Icon", about = "About & Legal"
+        case general = "General", notifications = "Notifications", privateGroup = "Private Group", icon = "App Icon", feedback = "Feedback", about = "About & Legal"
         #endif
         var id: Self { self }
         var icon: String {
@@ -30,6 +30,7 @@ struct SettingsView: View {
             #if os(macOS)
             case .agent: "sparkles"
             #endif
+            case .feedback: "bubble.left.and.bubble.right"
             case .about: "info.circle"
             }
         }
@@ -38,7 +39,10 @@ struct SettingsView: View {
     @State private var notificationStatus: UNAuthorizationStatus?
     @Environment(\.scenePhase) private var scenePhase
     @State private var copiedPrompt = false
-    @State private var showFeedback = false
+    @State private var inbox = FeedbackInbox.shared
+    @State private var draft = ""
+    @State private var sending = false
+    @State private var sendFailed = false
     @AppStorage("accent") private var accent = Accent.indigo
     #if os(macOS)
     @AppStorage("appearance") private var appearance = Appearance.system
@@ -55,13 +59,22 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if store.isOffline {
+                    Section {
+                        Label("You're offline", systemImage: "wifi.slash")
+                    } footer: {
+                        note(store.pending.isEmpty
+                             ? "Changes you make are kept on this device and sync when you're back online."
+                             : "\(store.pending.count) \(store.pending.count == 1 ? "change is" : "changes are") kept on this device and will sync when you're back online.")
+                    }
+                }
                 account
                 Section {
                     ForEach(Pane.allCases) { pane in
                         NavigationLink {
                             page(pane).navigationTitle(pane.rawValue)
                         } label: {
-                            Label(pane.rawValue, systemImage: pane.icon)
+                            paneLabel(pane)
                         }
                     }
                 }
@@ -88,7 +101,7 @@ struct SettingsView: View {
     #else
     var body: some View {
         NavigationSplitView {
-            List(Pane.allCases, selection: Binding<Pane?>(get: { pane }, set: { pane = $0 ?? .general })) { Label($0.rawValue, systemImage: $0.icon).tag($0) }
+            List(Pane.allCases, selection: Binding<Pane?>(get: { pane }, set: { pane = $0 ?? .general })) { paneLabel($0).tag($0) }
                 .navigationSplitViewColumnWidth(190)
                 .toolbar(removing: .sidebarToggle)
         } detail: {
@@ -109,6 +122,7 @@ struct SettingsView: View {
         #endif
         case .notifications: form { notifications }
         case .privateGroup: form { privateGroup }
+        case .feedback: form { feedback }.task { await inbox.load() }   // shown, so read: the dot goes
         case .about: form { about }
         }
     }
@@ -120,10 +134,14 @@ struct SettingsView: View {
     /// On the Mac at the top of General, on iPhone above the panes.
     @ViewBuilder private var account: some View {
         Section("Account") {
-            LabeledContent(store.isSignedIn ? "Signed in with Microsoft" : "Not signed in") {
-                if store.isSignedIn {
+            if store.isSignedIn {
+                LabeledContent {
                     Button("Sign Out") { store.signOut() }
-                } else {
+                } label: {
+                    AccountSummary(photoSize: 36)
+                }
+            } else {
+                LabeledContent("Not signed in") {
                     Button("Sign In") { Task { await store.signIn() } }
                 }
             }
@@ -374,12 +392,6 @@ struct SettingsView: View {
             LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
             LabeledContent("Copyright", value: "© 2026 Julian Krenge")
         }
-        Section {
-            Button("Send Feedback…") { showFeedback = true }
-                .sheet(isPresented: $showFeedback) { FeedbackView() }
-        } footer: {
-            note("Goes to the developer of lães, with the app version and your device model. Add your email only if you'd like a reply.")
-        }
         Section("Your data") {
             note("Your calendar, tasks and notes go only to Microsoft, using your own sign-in. Notes, if you turn them on, are files in your own OneDrive. Everything is kept on this device for offline use, and the sign-in is stored in your Keychain. Signing out removes the local copy.")
             note("lães sends crash reports and anonymous usage counts, such as how often a task is added, to its developer's own server. They hold nothing from your calendar, tasks or notes, and they aren't linked to you or your Microsoft account.")
@@ -389,6 +401,69 @@ struct SettingsView: View {
         }
         Section("Trademarks") {
             note("lães is an independent app and is not affiliated with or endorsed by Microsoft. Microsoft 365, Outlook and Microsoft To Do are trademarks of the Microsoft group of companies.")
+        }
+    }
+
+    /// A pane in the list, with a dot on Feedback while a reply is unread.
+    private func paneLabel(_ pane: Pane) -> some View {
+        HStack {
+            Label(pane.rawValue, systemImage: pane.icon)
+            if pane == .feedback && inbox.unread {
+                Spacer()
+                Circle().fill(Color.red).frame(width: 8, height: 8).accessibilityLabel("New reply")
+            }
+        }
+    }
+
+    @ViewBuilder private var feedback: some View {
+        Section {
+            TextEditor(text: $draft)
+                .frame(minHeight: 90)
+                .accessibilityLabel("Feedback")
+            HStack {
+                if sendFailed { Text("Couldn't send. Check your connection.").font(.callout).foregroundStyle(.red) }
+                Spacer()
+                Button(sending ? "Sending…" : "Send") {
+                    Task {
+                        sending = true
+                        let message = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        sendFailed = !(await inbox.send(message))
+                        if !sendFailed { draft = "" }
+                        sending = false
+                    }
+                }
+                .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        } header: {
+            Text("What's on your mind?")
+        } footer: {
+            note("Goes to the developer of lães, with the app version and your device model. Replies show up here.")
+        }
+        if !inbox.entries.isEmpty {
+            Section("Your feedback") {
+                ForEach(inbox.entries) { entry in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(entry.message).lineLimit(4)
+                        if let date = entry.date {
+                            Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(Color.subtle)
+                        }
+                        if let reply = entry.reply {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                if entry.isNew { Circle().fill(Color.red).frame(width: 7, height: 7).accessibilityLabel("New") }
+                                Text(reply).fontWeight(entry.isNew ? .semibold : .regular)
+                            }
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("Reply: \(reply)")
+                        } else {
+                            Text("No reply yet").font(.caption).foregroundStyle(Color.subtle)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
         }
     }
 

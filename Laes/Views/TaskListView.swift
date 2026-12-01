@@ -490,15 +490,17 @@ struct TaskListView: View {
                 ScrollView {
                     TaskDetails(task: task, close: { selectedID = nil })
                         .id(selectedID)   // fresh state per task; the old one saves its note as it goes
+                        .padding(.top, 4)   // with its own 16 pt: the 20 pt and 24 pt the list's card keeps
                 }
-                .frame(width: 352)
+                .frame(width: 336)
                 .card()
                 .disabled(!isShown)
             }
         }
         .padding([.trailing, .bottom], 10)   // the toolbar keeps 8 pt above the cards, as above the weeks
         .focusedSceneValue(\.selectedTask, isShown ? selected : nil)
-        .onChange(of: source) { added = [] }
+        .onChange(of: source) { added = []; Trace.ui("Open list") }   // selection writes the state through a binding
+        .onChange(of: selectedID) { if selectedID != nil { Trace.ui("Open task") } }
         .onChange(of: store.openTask, initial: true) {   // found by the search
             guard let id = store.openTask else { return }
             store.openTask = nil
