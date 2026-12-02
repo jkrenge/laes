@@ -118,7 +118,6 @@ struct NoteEditor: View {
                     .glassCapsule()
                     .padding(12)
             }
-            .overlay { GeometryReader { geo in pill(in: geo.size) } }
             .onAppear {
                 draft = note.body
                 if note.isBlank { isEditing = true }   // a new note: type the title right away
@@ -137,38 +136,6 @@ struct NoteEditor: View {
             }
     }
 
-    /// Over the selection while text is selected or ⌘ is held: each style, with its shortcut.
-    @ViewBuilder private func pill(in size: CGSize) -> some View {
-        if isEditing, editor.showsPill, let anchor = editor.anchor {
-            let width: CGFloat = 330, half = width / 2
-            let x = min(max(anchor.midX, half + 8), max(size.width - half - 8, half + 8))
-            let y = anchor.minY > 60 ? anchor.minY - 26 : anchor.maxY + 26
-            HStack(spacing: 0) {
-                ForEach(NoteFormat.allCases) { format in
-                    Button { editor.apply(format) } label: {
-                        VStack(spacing: 0) {
-                            Image(systemName: format.icon).font(.system(size: 13, weight: .medium)).frame(width: 32, height: 22)
-                            if editor.commandHeld {
-                                Text("⌘" + String(format.key).uppercased()).font(.system(size: 9, weight: .medium)).foregroundStyle(Color.subtle)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.accessoryBar)   // native rollover highlight
-                    .focusable(false)
-                    .help("\(format.title) (⌘\(String(format.key).uppercased()))")
-                    .accessibilityLabel(format.title)
-                    if format == .strikethrough || format == .taskList { Divider().frame(height: 18).padding(.horizontal, 3) }
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .glassCapsule()
-            .fixedSize()
-            .position(x: x, y: y)
-            .transition(.opacity)
-        }
-    }
     #endif
 
     #if os(iOS)
@@ -334,7 +301,7 @@ struct NoteEditor: View {
             ])
             barMenu("List", "list.bullet", .list, [
                 ("Bulleted List", "list.bullet", .list("- ")), ("Numbered List", "list.number", .list("1. ")),
-                ("To-Do List", "checklist", .list("- [ ] ")),
+                ("To-Do List", "checklist", .list("- [ ] ")), ("Code Block", "curlybraces.square", .codeBlock),
             ])
             barButton("Outdent", "decrease.indent") { apply(.dedent) }
             barButton("Indent", "increase.indent") { apply(.indent) }

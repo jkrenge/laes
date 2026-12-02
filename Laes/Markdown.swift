@@ -26,12 +26,31 @@ struct MarkdownLine: Equatable {
     }
 }
 
+/// Whether each line is inside a ``` code block, or a fence of one; an unclosed fence is plain text.
+func codeLines(_ lines: [String]) -> [Bool] {
+    var inside = Array(repeating: false, count: lines.count), open: Int?
+    for (index, line) in lines.enumerated() where line.hasPrefix("```") {
+        if let start = open { for i in start...index { inside[i] = true }; open = nil } else { open = index }
+    }
+    return inside
+}
+
 /// Formats a note written in Markdown: inline styles and links, plus headings, bullets and checkboxes
-/// line by line. shortcut: no tables, quotes or code blocks (shown as typed); use a full parser if notes need them.
+/// line by line, and code blocks. shortcut: no tables or quotes (shown as typed); use a full parser if notes need them.
 func renderMarkdown(_ text: String) -> AttributedString {
     var out = AttributedString()
-    for (index, raw) in text.components(separatedBy: "\n").enumerated() {
-        if index > 0 { out += AttributedString("\n") }
+    let lines = text.components(separatedBy: "\n"), code = codeLines(lines)
+    var first = true
+    for (index, raw) in lines.enumerated() {
+        if code[index], raw.hasPrefix("```") { continue }   // a fence
+        if !first { out += AttributedString("\n") }
+        first = false
+        if code[index] {
+            var line = AttributedString(raw)
+            line.inlinePresentationIntent = .code
+            out += line
+            continue
+        }
         let line = MarkdownLine(raw)
         var prefix = String(repeating: " ", count: line.indent)
         switch line.kind {
@@ -134,18 +153,53 @@ struct MarkdownReader: View {
     let text: String
     var onToggle: ((Int) -> Void)?   // the line of the to-do tapped
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { index, raw in
-                if let file = NoteAttachment(line: raw) { NoteAttachmentView(file: file) } else { row(index, MarkdownLine(raw)) }
+    /// A line of the note, or a code block (its lines, without the fences).
+    private enum Block { case line(Int, String), code(Int, String) }
+
+    private var blocks: [Block] {
+        let lines = text.components(separatedBy: "\n"), code = codeLines(lines)
+        var blocks: [Block] = [], start: Int?
+        for (index, line) in lines.enumerated() {
+            guard code[index] else { blocks.append(.line(index, line)); continue }
+            guard line.hasPrefix("```") else { continue }
+            if let open = start {
+                blocks.append(.code(open, lines[(open + 1)..<index].joined(separator: "\n")))
+                start = nil
+            } else {
+                start = index
             }
         }
+        return blocks
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(blocks.indices, id: \.self) { i in
+                switch blocks[i] {
+                case .line(let index, let raw):
+                    if let file = NoteAttachment(line: raw) { NoteAttachmentView(file: file) } else { row(index, MarkdownLine(raw)) }
+                case .code(_, let code):
+                    ScrollView(.horizontal) {
+                        Text(code).font(.system(.callout, design: .monospaced)).lineSpacing(3).fixedSize().textSelection(.enabled)
+                            .padding(12)
+                    }
+                    .scrollIndicators(.never)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+        .lineSpacing(5)   // about 1.6 lines, as Tailwind's prose
     }
 
     @ViewBuilder private func row(_ index: Int, _ line: MarkdownLine) -> some View {
         switch line.kind {
         case .heading(let level):
+            // Room above a heading, except at the top of the note, and a little under it.
             Text(inlineMarkdown(line.body)).font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
+                .padding(.top, index == 0 ? 0 : [18, 14, 10][min(level, 3) - 1])
+                .padding(.bottom, 4)
         case .text:
             Text(line.body.isEmpty ? AttributedString(" ") : inlineMarkdown(line.body))
         case .bullet, .number, .task:

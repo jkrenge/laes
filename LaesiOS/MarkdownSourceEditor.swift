@@ -46,7 +46,9 @@ struct MarkdownSourceEditor: UIViewRepresentable {
         let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 17, weight: .regular))
         let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
         let text = view.text as NSString, all = NSRange(location: 0, length: text.length)
-        let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.label]
+        let spacing = NSMutableParagraphStyle()
+        spacing.lineSpacing = 4
+        let base: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.label, .paragraphStyle: spacing]
         let storage = view.textStorage
         storage.beginEditing()
         storage.setAttributes(base, range: all)
@@ -54,7 +56,7 @@ struct MarkdownSourceEditor: UIViewRepresentable {
             guard let line else { return }
             let parsed = MarkdownLine(line)
             switch parsed.kind { case .bullet, .number, .task: break; case .text, .heading: return }
-            let hanging = NSMutableParagraphStyle()
+            let hanging = spacing.mutableCopy() as! NSMutableParagraphStyle
             hanging.headIndent = CGFloat(line.count - parsed.body.count) * advance
             storage.addAttribute(.paragraphStyle, value: hanging, range: paragraph)
         }

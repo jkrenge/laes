@@ -262,6 +262,7 @@ struct TaskListScreen: View {
         let quick = QuickAdd(draft, now: .now, ignoring: ignored)
         guard let task = store.addTask(quick, otherwise: source == .planned ? planned.newTaskDay(today: today) : nil, listID: listID) else { return }
         added.append(task.id)
+        if let opened { opened.wrappedValue = task } else { selected = task }   // its details open, even when the filter doesn't show it
         (draft, ignored) = ("", [])
     }
 }

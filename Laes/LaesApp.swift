@@ -53,6 +53,7 @@ struct LaesApp: App {
 
         .commands {
             HelpCommands()
+            CommandGroup(replacing: .newItem) { NewItemCommand() }
             CommandMenu("Task") { TaskMenu().environment(store) }
         }
 

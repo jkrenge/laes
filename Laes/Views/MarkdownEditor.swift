@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The formatting a note offers on the Mac, with its ⌘ shortcut.
 enum NoteFormat: CaseIterable, Identifiable {
-    case bold, italic, underline, strikethrough, bulletList, numberedList, taskList, link
+    case bold, italic, underline, strikethrough, code, bulletList, numberedList, taskList, codeBlock, link
     var id: Self { self }
 
     var title: String {
@@ -14,6 +14,8 @@ enum NoteFormat: CaseIterable, Identifiable {
         case .italic: "Italic"
         case .underline: "Underline"
         case .strikethrough: "Strikethrough"
+        case .code: "Code"
+        case .codeBlock: "Code Block"
         case .bulletList: "Bulleted List"
         case .numberedList: "Numbered List"
         case .taskList: "To-Do List"
@@ -27,6 +29,7 @@ enum NoteFormat: CaseIterable, Identifiable {
         case .italic: "i"
         case .underline: "u"
         case .strikethrough: "-"
+        case .code, .codeBlock: "e"
         case .bulletList: "l"
         case .numberedList: "o"
         case .taskList: "t"
@@ -40,12 +43,17 @@ enum NoteFormat: CaseIterable, Identifiable {
         case .italic: "italic"
         case .underline: "underline"
         case .strikethrough: "strikethrough"
+        case .code: "chevron.left.forwardslash.chevron.right"
+        case .codeBlock: "curlybraces.square"
         case .bulletList: "list.bullet"
         case .numberedList: "list.number"
         case .taskList: "checklist"
         case .link: "link"
         }
     }
+
+    /// ⌘ and the key; ⇧ too for a code block.
+    var shortcut: String { (self == .codeBlock ? "⇧⌘" : "⌘") + String(key).uppercased() }
 
     /// The Markdown around a selection, for the styles; nil for lists and links.
     var wrap: (open: String, close: String)? {
@@ -54,6 +62,7 @@ enum NoteFormat: CaseIterable, Identifiable {
         case .italic: ("*", "*")
         case .underline: ("<u>", "</u>")
         case .strikethrough: ("~~", "~~")
+        case .code: ("`", "`")
         default: nil
         }
     }
@@ -68,12 +77,41 @@ enum NoteFormat: CaseIterable, Identifiable {
     }
 }
 
+/// Each style with its shortcut, shown over the selection while text is selected or ⌘ is held.
+struct FormatPill: View {
+    let model: MarkdownEditorModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(NoteFormat.allCases) { format in
+                Button { model.apply(format) } label: {
+                    VStack(spacing: 0) {
+                        Image(systemName: format.icon).font(.system(size: 13, weight: .medium)).frame(width: 32, height: 22)
+                        if model.commandHeld { Text(format.shortcut).font(.system(size: 9, weight: .medium)).foregroundStyle(Color.subtle) }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.accessoryBar)   // native rollover highlight
+                .focusable(false)
+                .help("\(format.title) (\(format.shortcut))")
+                .accessibilityLabel(format.title)
+                if format == .code || format == .codeBlock { Divider().frame(height: 18).padding(.horizontal, 3) }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .glassCapsule()
+        .fixedSize()
+    }
+}
+
 /// What the floating format pill needs from the text view, and the way back to it.
 @Observable final class MarkdownEditorModel {
     var anchor: CGRect?   // the selection, or the cursor, in the editor's visible area (y down)
     var hasSelection = false
     var commandHeld = false
     var pinned = false   // shown by holding ⌘: stays after ⌘ is let go, so its buttons can be clicked, until the cursor moves
+    var contentHeight: CGFloat = 0   // the text's height, for an editor as tall as its text
     @ObservationIgnored weak var textView: MarkdownTextView?
 
     var showsPill: Bool { anchor != nil && (hasSelection || commandHeld || pinned) }
@@ -88,6 +126,7 @@ struct MarkdownEditor: NSViewRepresentable {
     @Binding var isEditing: Bool
     let model: MarkdownEditorModel
     var topInset: CGFloat = 56   // the text starts below the floating buttons, or beside them when less; it scrolls under them
+    var compact = false   // a task's note: smaller text, no margins, and a click starts editing
     var attachFiles: ([Upload]) -> String? = { _ in nil }   // uploads the files; the Markdown to put in the note
     var loadAttachment: (String) async -> URL? = { _ in nil }   // a note's file on disk, by its path
     @Environment(\.isEnabled) private var isEnabled
@@ -105,8 +144,15 @@ struct MarkdownEditor: NSViewRepresentable {
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticLinkDetectionEnabled = false
         textView.drawsBackground = false
-        textView.textContainerInset = NSSize(width: 20, height: topInset)
-        textView.buttonsClearance = NSSize(width: 180, height: max(0, 46 - topInset))   // the buttons end 46 pt down
+        textView.textContainerInset = NSSize(width: compact ? 0 : 20, height: topInset)
+        if !compact { textView.buttonsClearance = NSSize(width: 180, height: max(0, 46 - topInset)) }   // the buttons end 46 pt down
+        if compact {
+            (textView.fontSize, textView.editOnClick) = (13, true)
+            textView.textContainer?.lineFragmentPadding = 0
+        }
+        textView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.resized),
+                                               name: NSView.frameDidChangeNotification, object: textView)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
@@ -128,6 +174,7 @@ struct MarkdownEditor: NSViewRepresentable {
             coordinator.parent.model.commandHeld = held
             if held { coordinator.parent.model.pinned = true }
             coordinator.updatePill()
+            DispatchQueue.main.async { coordinator.updatePill() }   // again once the pill has its shortcuts: it is taller
         }
         textView.attachFiles = { coordinator.parent.attachFiles($0) }
         textView.loadAttachment = { await coordinator.parent.loadAttachment($0) }
@@ -145,6 +192,7 @@ struct MarkdownEditor: NSViewRepresentable {
         guard let textView = scroll.documentView as? MarkdownTextView else { return }
         if textView.string != text, !textView.hasMarkedText() { textView.string = text }   // changed elsewhere, by an AI tool say
         textView.isSelectable = isEnabled   // hidden behind another view: not reachable with Tab either
+        if !isEnabled { context.coordinator.hidePill() }
         guard textView.isEditable != (isEditing && isEnabled) else { return }
         textView.isEditable = isEditing && isEnabled
         if textView.isEditable {
@@ -166,6 +214,8 @@ struct MarkdownEditor: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) { coordinator.hidePill() }
+
     final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate, NSLayoutManagerDelegate {
         var parent: MarkdownEditor
         weak var textView: MarkdownTextView?
@@ -185,8 +235,15 @@ struct MarkdownEditor: NSViewRepresentable {
 
         @objc func scrolled() { updatePill() }
 
+        @objc func resized() {
+            guard let height = textView?.frame.height, abs(height - parent.model.contentHeight) > 0.5 else { return }
+            DispatchQueue.main.async { self.parent.model.contentHeight = height }   // not during a view update
+        }
+
+        func textDidEndEditing(_ notification: Notification) { hidePill() }
+
         func textStorage(_ storage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range: NSRange, changeInLength delta: Int) {
-            if editedMask.contains(.editedCharacters) { MarkdownStyler.style(storage, editing: textView?.isEditable ?? false) }
+            if editedMask.contains(.editedCharacters) { MarkdownStyler.style(storage, editing: textView?.isEditable ?? false, size: textView?.fontSize ?? 14) }
         }
 
         /// Out of editing, the Markdown marks take no glyphs: **b** reads as a bold b.
@@ -217,11 +274,47 @@ struct MarkdownEditor: NSViewRepresentable {
             guard let textView, textView.isEditable else {
                 parent.model.anchor = nil
                 parent.model.hasSelection = false
-                return
+                return hidePill()
             }
             let range = textView.selectedRange()
             parent.model.hasSelection = range.length > 0
             parent.model.anchor = textView.visibleRect(of: range)
+            showPill()
+        }
+
+        // The pill is a window of its own over the note: nothing in the window (a card's edge, a scroll view) clips or covers it.
+        private var pill: NSPanel?
+
+        private func showPill() {
+            let model = parent.model
+            guard model.showsPill, let textView, let window = textView.window, window.firstResponder === textView,
+                  let rect = textView.selectionRect(of: textView.selectedRange()), rect.intersects(textView.visibleRect) else { return hidePill() }
+            let panel = pill ?? {
+                let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+                (panel.isOpaque, panel.backgroundColor, panel.hasShadow) = (false, .clear, false)
+                panel.contentView = NSHostingView(rootView: FormatPill(model: model))
+                pill = panel
+                return panel
+            }()
+            guard let content = panel.contentView else { return }
+            content.layoutSubtreeIfNeeded()
+            let size = content.fittingSize
+            let selection = window.convertToScreen(textView.convert(rect, to: nil))
+            let frame = window.contentLayoutRect.offsetBy(dx: window.frame.minX, dy: window.frame.minY)   // below the toolbar
+            var origin = NSPoint(x: selection.midX - size.width / 2, y: selection.maxY + 2)   // above the selection
+            if origin.y + size.height > frame.maxY { origin.y = selection.minY - size.height - 2 }   // no room: below it
+            origin.x = min(max(origin.x, frame.minX + 4), max(frame.maxX - size.width - 4, frame.minX + 4))
+            panel.setFrame(NSRect(origin: origin, size: size), display: true)
+            if panel.parent !== window {
+                panel.parent?.removeChildWindow(panel)
+                window.addChildWindow(panel, ordered: .above)
+            }
+        }
+
+        func hidePill() {
+            guard let pill, pill.isVisible else { return }
+            pill.parent?.removeChildWindow(pill)
+            pill.orderOut(nil)
         }
     }
 }
@@ -230,11 +323,27 @@ final class MarkdownTextView: NSTextView {
     override var isEditable: Bool {
         didSet {   // the marks show only while editing: style and lay the glyphs out again
             guard oldValue != isEditable, let manager = layoutManager, let storage = textStorage else { return }
-            MarkdownStyler.style(storage, editing: isEditable)
+            MarkdownStyler.style(storage, editing: isEditable, size: fontSize)
             let all = NSRange(location: 0, length: (string as NSString).length)
             manager.invalidateGlyphs(forCharacterRange: all, changeInLength: 0, actualCharacterRange: nil)
             manager.invalidateLayout(forCharacterRange: all, actualCharacterRange: nil)
             needsDisplay = true
+        }
+    }
+
+    /// A code block's panel, behind its text, as wide as the note.
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let manager = layoutManager, let container = textContainer, let storage = textStorage else { return }
+        let visible = manager.characterRange(forGlyphRange: manager.glyphRange(forBoundingRect: visibleRect, in: container), actualGlyphRange: nil)
+        storage.enumerateAttribute(.markdownCodeBlock, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard value != nil, NSIntersectionRange(range, visible).length > 0 else { return }
+            let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            var box = manager.boundingRect(forGlyphRange: glyphs, in: container)
+            box.origin.x = container.lineFragmentPadding
+            box.size.width = container.size.width - container.lineFragmentPadding * 2
+            NSColor.labelColor.withAlphaComponent(0.06).setFill()
+            NSBezierPath(roundedRect: box.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y), xRadius: 6, yRadius: 6).fill()
         }
     }
 
@@ -450,6 +559,8 @@ final class MarkdownTextView: NSTextView {
     }
 
     var onToggleTask: (() -> Void)?
+    var fontSize: CGFloat = 14
+    var editOnClick = false   // a single click starts editing, as in a task's note; links still open
     /// Room kept free at the text's top right for the buttons floating there, so a long first line wraps before them.
     var buttonsClearance = NSSize.zero
 
@@ -480,7 +591,12 @@ final class MarkdownTextView: NSTextView {
         if !isEditable, isSelectable, event.clickCount == 1, let box = taskBox(at: convert(event.locationInWindow, from: nil)) {
             return toggleTask(box)
         }
-        guard !isEditable, isSelectable, event.clickCount == 2 else { return super.mouseDown(with: event) }
+        let point = convert(event.locationInWindow, from: nil)
+        let onLink = textStorage.map { storage in
+            let index = characterIndexForInsertion(at: point)
+            return index < storage.length && storage.attribute(.link, at: index, effectiveRange: nil) != nil
+        } ?? false
+        guard !isEditable, isSelectable, event.clickCount == 2 || (editOnClick && !onLink) else { return super.mouseDown(with: event) }
         let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
         isEditable = true
         setSelectedRange(NSRange(location: index, length: 0))
@@ -589,12 +705,13 @@ final class MarkdownTextView: NSTextView {
     // MARK: Shortcuts and the pill
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard isEditable, window?.firstResponder === self,
-              event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard isEditable, window?.firstResponder === self, flags == .command || flags == [.command, .shift],
               let key = event.charactersIgnoringModifiers?.lowercased().first else { return super.performKeyEquivalent(with: event) }
         holdTimer?.invalidate()
-        if key == "s" { onEndEditing?(); return true }   // ⌘S: done editing, which saves
-        guard let format = NoteFormat.allCases.first(where: { $0.key == key }) else { return super.performKeyEquivalent(with: event) }
+        if key == "s", flags == .command { onEndEditing?(); return true }   // ⌘S: done editing, which saves
+        guard let format = NoteFormat.allCases.first(where: { $0.key == key && ($0 == .codeBlock) == flags.contains(.shift) })
+        else { return super.performKeyEquivalent(with: event) }
         apply(format)
         return true
     }
@@ -603,7 +720,8 @@ final class MarkdownTextView: NSTextView {
     override func flagsChanged(with event: NSEvent) {
         super.flagsChanged(with: event)
         holdTimer?.invalidate()
-        if isEditable, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if isEditable, flags == .command || flags == [.command, .shift] {
             holdTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated { self?.onCommandHeld?(true) }
             }
@@ -624,8 +742,14 @@ final class MarkdownTextView: NSTextView {
             let inner = text.substring(with: selection)
             return replace(selection, with: open + inner + close, select: NSRange(location: selection.location + (open as NSString).length, length: selection.length))
         }
-        guard let marker = format.listMarker else { return insertLink(at: selection, in: text) }
-        let action = MarkdownAction.list(linesHave(marker, selection, in: text) ? "" : marker)
+        let action: MarkdownAction
+        if format == .codeBlock {
+            action = .codeBlock
+        } else if let marker = format.listMarker {
+            action = .list(linesHave(marker, selection, in: text) ? "" : marker)
+        } else {
+            return insertLink(at: selection, in: text)
+        }
         let source = string
         guard let range = Range(selection, in: source) else { return }
         let result = action.apply(to: source, selection: source.distance(from: source.startIndex, to: range.lowerBound)..<source.distance(from: source.startIndex, to: range.upperBound))
@@ -698,19 +822,21 @@ final class MarkdownTextView: NSTextView {
         }
     }
 
-    /// The selection's (or cursor's) rectangle in the visible part of the scroll view, y down.
-    func visibleRect(of range: NSRange) -> CGRect? {
-        guard let layoutManager, let textContainer, let clip = enclosingScrollView?.contentView else { return nil }
+    /// The selection's (or cursor's) rectangle in this view.
+    func selectionRect(of range: NSRange) -> CGRect? {
+        guard let layoutManager, let textContainer else { return nil }
         let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         var rect = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
-        if range.length == 0 {   // the cursor: the line it sits in
-            let index = min(range.location, max(layoutManager.numberOfGlyphs - 1, 0))
-            if layoutManager.numberOfGlyphs > 0 {
-                rect = CGRect(x: rect.minX, y: layoutManager.lineFragmentRect(forGlyphAt: index, effectiveRange: nil).minY,
-                              width: 1, height: layoutManager.lineFragmentRect(forGlyphAt: index, effectiveRange: nil).height)
-            }
+        if range.length == 0, layoutManager.numberOfGlyphs > 0 {   // the cursor: the line it sits in
+            let line = layoutManager.lineFragmentRect(forGlyphAt: min(range.location, layoutManager.numberOfGlyphs - 1), effectiveRange: nil)
+            rect = CGRect(x: rect.minX, y: line.minY, width: 1, height: line.height)
         }
-        rect = rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+        return rect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    }
+
+    /// The selection's (or cursor's) rectangle in the visible part of the scroll view, y down.
+    func visibleRect(of range: NSRange) -> CGRect? {
+        guard let clip = enclosingScrollView?.contentView, let rect = selectionRect(of: range) else { return nil }
         return clip.convert(rect, from: self).offsetBy(dx: -clip.bounds.minX, dy: -clip.bounds.minY)
     }
 
@@ -754,14 +880,16 @@ enum MarkdownStyler {
     private static let list = pattern(#"^ *([-*+] \[[ xX]\]|[-*+]|\d+\.)(?= )"#)
     private static let task = pattern(#"^ *([-*+] )(\[([ xX])\])(?= )"#)
     private static let item = pattern(#"^( *)([-*+] \[[ xX]\] |[-*+] |\d+\. )"#)
+    private static let fence = pattern(#"^```[^\n]*\n(?:[^\n]*\n)*?```[ \t]*$"#)
     private static let attachment = pattern(#"^ *(!?\[)([^\]\n]*)(\]\((attachments/[^)\s]+)\)) *$"#)
     static let imageHeight: CGFloat = 220, fileHeight: CGFloat = 48
 
     /// `editing`: the marks show, so a list item's wrapped lines line up after more of them.
-    static func style(_ storage: NSTextStorage, editing: Bool = true) {
+    static func style(_ storage: NSTextStorage, editing: Bool = true, size: CGFloat = 14) {
+        let font = NSFont.systemFont(ofSize: size), scale = size / 14
         let text = storage.string, all = NSRange(location: 0, length: storage.length)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
+        paragraph.lineSpacing = 6   // about 1.6 lines, as Tailwind's prose
         paragraph.paragraphSpacing = 4
         storage.setAttributes([.font: font, .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph], range: all)
         func each(_ regex: NSRegularExpression, _ body: (NSTextCheckingResult) -> Void) {
@@ -777,7 +905,12 @@ enum MarkdownStyler {
         }
         each(heading) { match in
             let level = match.range(at: 1).length - 1
-            storage.addAttribute(.font, value: NSFont.systemFont(ofSize: [22, 18, 16, 15, 14, 14][level - 1], weight: level <= 2 ? .bold : .semibold), range: match.range)
+            storage.addAttribute(.font, value: NSFont.systemFont(ofSize: [22, 18, 16, 15, 14, 14][level - 1] * scale, weight: level <= 2 ? .bold : .semibold), range: match.range)
+            // Room above a heading, except at the top of the note, and a little under it.
+            let spaced = paragraph.mutableCopy() as! NSMutableParagraphStyle
+            spaced.paragraphSpacingBefore = match.range.location == 0 ? 0 : [18, 14, 10, 8, 8, 8][level - 1]
+            spaced.paragraphSpacing = 8
+            storage.addAttribute(.paragraphStyle, value: spaced, range: (text as NSString).paragraphRange(for: match.range))
             dim(match.range(at: 1))
         }
         each(bold) { trait(.boldFontMask, $0.range(at: 2)); dim($0.range(at: 1)); dim($0.range(at: 3)) }
@@ -791,7 +924,7 @@ enum MarkdownStyler {
             dim($0.range(at: 1)); dim($0.range(at: 3))
         }
         each(code) {
-            storage.addAttributes([.font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
+            storage.addAttributes([.font: NSFont.monospacedSystemFont(ofSize: size - 1, weight: .regular),
                                    .backgroundColor: NSColor.quaternaryLabelColor], range: $0.range(at: 2))
             dim($0.range(at: 1)); dim($0.range(at: 3))
         }
@@ -859,6 +992,21 @@ enum MarkdownStyler {
                 if color as? NSColor == NSColor.labelColor { storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: part) }
             }
         }
+        // A code block, between ``` lines: as typed, in a fixed-width font on a panel (drawn by MarkdownTextView).
+        each(fence) { match in
+            let block = paragraph.mutableCopy() as! NSMutableParagraphStyle
+            (block.firstLineHeadIndent, block.headIndent, block.tailIndent, block.lineSpacing, block.paragraphSpacing) = (12, 12, -12, 3, 0)
+            let mono = NSFont.monospacedSystemFont(ofSize: size - 1, weight: .regular)
+            storage.setAttributes([.font: mono, .foregroundColor: NSColor.labelColor, .paragraphStyle: block, .markdownCodeBlock: true], range: match.range)
+            let source = text as NSString
+            for fenceLine in [source.lineRange(for: NSRange(location: match.range.location, length: 0)),
+                              source.lineRange(for: NSRange(location: NSMaxRange(match.range) - 1, length: 0))] {
+                let line = NSRange(location: fenceLine.location, length: source.substring(with: fenceLine).hasSuffix("\n") ? fenceLine.length - 1 : fenceLine.length)
+                // Reading: the ``` lines stay as a little padding, small and clear, rather than without glyphs (a hidden line loses its height).
+                storage.addAttributes(editing ? [.foregroundColor: NSColor.tertiaryLabelColor]
+                                              : [.font: NSFont.systemFont(ofSize: 4), .foregroundColor: NSColor.clear], range: line)
+            }
+        }
     }
 }
 
@@ -867,6 +1015,7 @@ extension NSAttributedString.Key {
     static let markdownTask = NSAttributedString.Key("laes.markdownTask")   // a to-do box: true when done
     static let markdownAttachment = NSAttributedString.Key("laes.markdownAttachment")   // an attached file's line: its path
     static let markdownAttachmentImage = NSAttributedString.Key("laes.markdownAttachmentImage")
+    static let markdownCodeBlock = NSAttributedString.Key("laes.markdownCodeBlock")   // a code block, fences included
 }
 /// A menu item that runs a closure.
 private final class MenuAction: NSObject {

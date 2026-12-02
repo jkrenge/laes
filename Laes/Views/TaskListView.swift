@@ -453,6 +453,8 @@ struct TaskListView: View {
     @Environment(AppStore.self) private var store
     let now: Date
     var isShown = true   // hidden behind another view: its fields take no focus, and the Task menu doesn't see its selection
+    var newTasks = 0   // counts ⌘N: each puts the cursor in the add field
+    @FocusState private var adding: Bool
 
     @State private var source: TaskSource? = .planned
     @AppStorage("plannedFilter") private var planned = PlannedFilter.dueNow   // the last one used
@@ -483,6 +485,10 @@ struct TaskListView: View {
                     taskList
                     if current != .important { addBar.disabled(!isShown) }
                 }
+            }
+            .onChange(of: newTasks) {
+                if current == .completed || current == .important { source = .planned }   // the views without an add field
+                DispatchQueue.main.async { adding = true }   // once the field is there
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .card()
@@ -693,12 +699,14 @@ struct TaskListView: View {
             Image(systemName: "plus").foregroundStyle(Color.subtle)
             TextField(current == .planned ? planned.addPrompt : "Add a task", text: $draft)
                 .textFieldStyle(.plain)
+                .focused($adding)
                 .overlay(alignment: .leading) { QuickAddUnderline(quick: quick, text: draft) }
                 .onSubmit {
                     var listID: String?
                     if case .list(let id) = current { listID = id }
                     guard let task = store.addTask(quick, otherwise: current == .planned ? planned.newTaskDay(today: now) : nil, listID: listID) else { return }
                     added.append(task.id)
+                    selectedID = task.id   // its details open, even when the filter doesn't show it
                     (draft, ignored) = ("", [])
                 }
         }

@@ -14,6 +14,8 @@ struct ContentView: View {
     @AppStorage("agentReminderNever") private var reminderNever = false
     @State private var showReminder = false
     @State private var showPlan = false
+    @State private var newTasks = 0   // ⌘N in Tasks: counted, so each press puts the cursor in the add field
+    @State private var newMeeting = false
     @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var searchFirst: SearchResults.Kind { mode == .tasks ? .tasks : mode == .notes ? .notes : .meetings }
@@ -48,7 +50,7 @@ struct ContentView: View {
                         }
                         .background(Color(nsColor: .windowBackgroundColor))   // the grid keeps its colour below that toolbar
                     }
-                    page(.tasks) { TaskListView(now: context.date, isShown: mode == .tasks) }
+                    page(.tasks) { TaskListView(now: context.date, isShown: mode == .tasks, newTasks: newTasks) }
                     page(.notes) { NotesView(isShown: mode == .notes) }
                 }
                 .overlay { SearchPanel(model: search, first: searchFirst, now: context.date, open: open) }
@@ -116,6 +118,14 @@ struct ContentView: View {
         .sheet(isPresented: $showWelcome) { WelcomeView() }
         .sheet(isPresented: $showPlan) { PlanSheet() }
         .focusedSceneValue(\.planDay, $showPlan)
+        .sheet(isPresented: $newMeeting) { NewMeetingSheet() }
+        .focusedSceneValue(\.newItem, NewItem(title: mode == .weeks ? "New Meeting" : mode == .tasks ? "New Task" : "New Note") {
+            switch mode {
+            case .weeks: newMeeting = true
+            case .tasks: newTasks += 1
+            case .notes: store.openNote = store.addNote().name
+            }
+        })
         .task(id: [showWelcome, store.isSignedIn]) { await remindOfAgentIfDue() }
         #if DEBUG
         .task { await switchViewsIfAsked() }

@@ -1042,7 +1042,7 @@ final class AppStore {
         taskLists = Set(tasks.map(\.listName)).sorted().map { TaskList(id: $0, name: $0) }
         categoryColors = SampleData.categoryColors
         if notes.isEmpty, let meeting = events.first(where: { !$0.isAllDay }) {
-            var note = Note(name: "Sample.md", text: "# \(meeting.title)\n\n## Agenda\n- [x] Review last week\n- [ ] **Decide** the next steps\n\nNotes are plain Markdown files.")
+            var note = Note(name: "Sample.md", text: "# \(meeting.title)\n\n## Agenda\n- [x] Review last week\n- [ ] **Decide** the next steps\n\n## Follow-up\nNotes are plain Markdown files, with `code` too.\n\n```\nlaes --help\n```")
             note.link(to: meeting)
             notes = [note]
         }

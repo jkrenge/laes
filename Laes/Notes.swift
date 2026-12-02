@@ -245,6 +245,7 @@ enum MarkdownAction {
     case link(url: String?)     // the address if one is known (from the clipboard); a selected address becomes the link's target
     case list(String)           // start the selected lines with this, replacing another list marker
     case indent, dedent
+    case codeBlock              // the selected lines between ``` fences, or an empty block with the cursor inside
 
     private static let markers = ["- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "+ "]
 
@@ -285,9 +286,13 @@ enum MarkdownAction {
             let whole = "[\(selected)](\(url ?? ""))"
             // The cursor goes to whatever is still missing: the text, the address, or nothing.
             return replacing(whole, cursor: selected.isEmpty ? 1 : url == nil ? selected.count + 3 : whole.count)
-        case .list, .indent, .dedent:
+        case .list, .indent, .dedent, .codeBlock:
             let start = (chars[..<lower].lastIndex(of: "\n") ?? -1) + 1
             let end = chars[upper...].firstIndex(of: "\n") ?? chars.count
+            if case .codeBlock = self {
+                let body = String(chars[start..<end]), block = "```\n" + body + "\n```"
+                return (String(chars[..<start]) + block + String(chars[end...]), start + 4 + body.count..<start + 4 + body.count)
+            }
             let lines = String(chars[start..<end]).components(separatedBy: "\n").map { line -> String in
                 let content = line.drop { $0 == " " }
                 let spaces = String(repeating: " ", count: line.count - content.count)

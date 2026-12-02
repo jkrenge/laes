@@ -15,6 +15,12 @@ struct TaskFile: Identifiable, Hashable, Sendable {
     var size: Int
 
     var isImage: Bool { type.hasPrefix("image/") }
+
+    /// How a task's note shows an attached image in place: `![photo.jpg](attachments/photo.jpg)`, the name escaped so
+    /// the link holds. To Do and Outlook show the line as text.
+    static func notePath(_ name: String) -> String {
+        "attachments/" + (name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "()"))) ?? name)
+    }
 }
 
 /// A file on its way to To Do (or a note's folder).
@@ -130,6 +136,17 @@ extension AppStore {
             }
             await loadFiles(for: task)
         }
+    }
+
+    /// An image shown in a task's note, by its path there: the task's file of that name, once uploaded.
+    func taskImage(_ path: String, in task: TodoTask) async -> URL? {
+        guard let name = path.split(separator: "/").last.flatMap({ String($0).removingPercentEncoding }) else { return nil }
+        for _ in 0..<120 {   // up to a minute while it uploads, or while the task's files load
+            if let file = taskFiles[task.id]?.first(where: { $0.name == name }) { return await localCopy(of: file, in: task) }
+            guard uploading[task.id]?.contains(name) == true || taskFiles[task.id] == nil else { return nil }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        return nil
     }
 
     func removeFile(_ file: TaskFile, from task: TodoTask) {
