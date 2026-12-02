@@ -2,6 +2,16 @@
 
 What changed in lães, newest first. The website shows the same list at [laesapp.com/changelog](https://laesapp.com/changelog/).
 
+## 1.0 (build 16), 1 December 2026
+
+- Notes read more easily: lines sit a little further apart, and headings get room above them (not the first) and a small gap below. On iPhone and iPad too.
+- Code in notes: `inline code` (⌘E on the Mac) shows in a monospaced font, and a code block between two lines of three backticks (⇧⌘E) sits on a grey panel. On iPhone and iPad, Code Block is in the formatting bar's List menu.
+- On the Mac, ⌘N adds what fits the view: a note in Notes, a task in Tasks (the cursor goes to the add field), and in the weeks a meeting starting now. File › New names which.
+- On the Mac, the formatting bar floats above everything, so it's never cut off, and also shows while you hold ⇧⌘.
+- On the Mac, a task's note is edited like a note, with the same formatting and the formatting bar. Images you drop or paste into it are attached to the task in To Do and show inside the note.
+- A task you add opens right away, in its details on the Mac and iPad and in a drawer on iPhone, even when the current filter doesn't show it.
+- On iPhone, the calendar shows one week. Its hours fill the screen down under the tab bar, and scroll a little past the last one.
+
 ## 1.0 (build 15), 30 November 2026
 
 - Attachments. A task's paperclip (top right of its details) adds a file, a photo or what's on the clipboard; they're To Do's own attachments, so Outlook and To Do show them too, under the note as thumbnails and file tiles. In notes, files go where the cursor is: images show inline, other files as a tile, saved to your lães OneDrive folder. On the Mac, drop files on a task or a note, paste an image, right-click › Attach File…, or press ⇧⌘A. On iPhone and iPad, paste into a note or use the paperclip on the formatting bar.

@@ -221,4 +221,23 @@ import AppKit
         #expect(view.string == "x\n\n- Notes are plain")
         #expect(color != NSColor.labelColor, "dash color \(String(describing: color))")
     }
+
+    @Test func codeFormats() {
+        let view = editor("run |")
+        view.apply(.code)
+        #expect(shown(view) == "run `|`")
+        let block = editor("a\nls -la|")
+        block.apply(.codeBlock)
+        #expect(shown(block) == "a\n```\nls -la|\n```")
+        block.isEditable = false
+        let storage = block.textStorage!
+        #expect(storage.attribute(.markdownCodeBlock, at: 2, effectiveRange: nil) != nil)
+        #expect((storage.attribute(.font, at: 7, effectiveRange: nil) as? NSFont)?.isFixedPitch == true)
+        #expect(storage.attribute(.markdownCodeBlock, at: 0, effectiveRange: nil) == nil)
+    }
+
+    @Test func codeBlocksReadAsTyped() {
+        #expect(codeLines(["a", "```", "**b**", "```", "```"]) == [false, true, true, true, false])   // the last fence is unclosed
+        #expect(String(renderMarkdown("x\n```\n**b**\n```").characters) == "x\n**b**")
+    }
 }

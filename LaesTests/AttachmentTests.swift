@@ -54,3 +54,11 @@ struct AttachmentTests {
     storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, _, _ in if let url = value as? URL { links.append(url.absoluteString) } }
     #expect(links == ["app://x", "https://y.z"])
 }
+
+@Test func taskImagesInANoteKeepTheirLink() {
+    let path = TaskFile.notePath("My photo (1).jpg")
+    #expect(path == "attachments/My%20photo%20%281%29.jpg")
+    let line = NoteAttachment.markdown(label: "My photo (1).jpg", path: path, isImage: true)
+    let parsed = NoteAttachment(line: line)
+    #expect(parsed?.path == path && parsed?.isImage == true)
+}

@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Three days across (seven on iPad), with the same days of the following week underneath. Scrolls sideways one
-/// day at a time. On iPhone each row keeps a readable height and the page scrolls vertically; on iPad both weeks
-/// fit the screen. The to-do strip is as tall as the busiest day needs, as on the Mac.
+/// Three days across on iPhone, one week; seven on iPad, with the same days of the following week underneath.
+/// Scrolls sideways one day at a time. On iPhone the hours keep a readable height and scroll vertically, under the
+/// tab bar and a little past the last hour; on iPad both weeks fit the screen. The to-do strip is as tall as the busiest day needs, as on the Mac.
 struct CalendarScreen: View {
     @Environment(AppStore.self) private var store
     @State private var leading: Date?   // leftmost visible day
@@ -28,13 +28,17 @@ struct CalendarScreen: View {
                 let todo = (todoHeight(from: first, now: context.date),
                             todoHeight(from: Calendar.laes.date(byAdding: .day, value: 7, to: first)!, now: context.date))
                 let fixed = 2 * (Self.headerHeight + Self.allDayHeight + 3) + todo.0 + todo.1 + 2
-                let hour = wide ? max(geo.size.width > geo.size.height ? Self.landscapeHourHeight : Self.minHourHeight, floor((geo.size.height - fixed) / CGFloat(2 * Self.hours))) : Self.hourHeight
+                // iPhone: one week, its hours reaching down under the tab bar, so the evening sits beneath the glass
+                let phone = max(Self.hourHeight, floor((geo.size.height + geo.safeAreaInsets.bottom - Self.headerHeight - Self.allDayHeight - 3 - todo.0) / CGFloat(Self.hours)))
+                let hour = wide ? max(geo.size.width > geo.size.height ? Self.landscapeHourHeight : Self.minHourHeight, floor((geo.size.height - fixed) / CGFloat(2 * Self.hours))) : phone
                 ScrollView(.vertical) {
                     HStack(alignment: .top, spacing: 0) {
                         VStack(spacing: 0) {
                             hourLabels(todo: todo.0, hour: hour)
-                            Color.clear.frame(height: 2)
-                            hourLabels(todo: todo.1, hour: hour)
+                            if wide {
+                                Color.clear.frame(height: 2)
+                                hourLabels(todo: todo.1, hour: hour)
+                            }
                         }
                         .frame(width: Self.gutter)
                         ScrollView(.horizontal) {
@@ -42,9 +46,11 @@ struct CalendarScreen: View {
                                 ForEach(days, id: \.self) { day in
                                     VStack(spacing: 0) {
                                         DayCell(day: day, width: column, now: context.date, todoHeight: todo.0, hourHeight: hour)
-                                        Color.primary.opacity(0.28).frame(height: 2)   // between this week and the next
-                                        DayCell(day: Calendar.laes.date(byAdding: .day, value: 7, to: day)!, width: column, now: context.date,
-                                                todoHeight: todo.1, hourHeight: hour)
+                                        if wide {
+                                            Color.primary.opacity(0.28).frame(height: 2)   // between this week and the next
+                                            DayCell(day: Calendar.laes.date(byAdding: .day, value: 7, to: day)!, width: column, now: context.date,
+                                                    todoHeight: todo.1, hourHeight: hour)
+                                        }
                                     }
                                     .frame(width: column)
                                 }
@@ -61,6 +67,7 @@ struct CalendarScreen: View {
                         .scrollIndicators(.hidden)
                     }
                 }
+                .contentMargins(.bottom, wide ? 0 : hour, for: .scrollContent)   // room to pull the evening above the tab bar
                 .refreshable { await store.refresh() }
                 .onChange(of: column) { if let settled { leading = settled } }
             }

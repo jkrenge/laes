@@ -316,6 +316,9 @@ struct TaskDetails: View {
     @Environment(\.commandHeld) private var commandHeld
     @State private var dropTargeted = false
     @FocusState private var titleFocused: Bool
+    #if os(macOS)
+    @State private var notesEditor = MarkdownEditorModel()
+    #endif
 
     /// The task as it is now: edits made here land in the store, not in `task`.
     /// Moving to another list gives the task a new id, which `adopted` maps to.
@@ -446,35 +449,59 @@ struct TaskDetails: View {
                 ScrollView { Text(current.notes).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(maxHeight: 90)
                     .help("This note has formatting from Outlook, so it can only be edited there.")
-            } else if !editingNotes, !(editedNotes ?? current.notes).isEmpty {
-                Text(renderMarkdown(editedNotes ?? current.notes))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: editNotes)
-                    .help("Click to edit. Markdown is formatted.")
-                    .accessibilityAction(named: "Edit note", editNotes)
             } else {
-                // As tall as its text (a line spare for the next one), up to a point; then it scrolls.
-                Text((editedNotes ?? current.notes) + "\n ")
-                    .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
-                    .frame(maxHeight: 420)
-                    .hidden()
-                    .overlay {
-                        TextEditor(text: Binding(get: { editedNotes ?? current.notes }, set: { editedNotes = $0 }))
-                            .focused($notesFocused)
-                            .onChange(of: notesFocused) { _, focused in editingNotes = focused }
-                            .scrollContentBackground(.hidden)
-                            .scrollIndicators(.never)
-                            .padding(.horizontal, -5)   // TextEditor insets its text; align it with the labels
-                    }
+                #if os(macOS)
+                // The notes' editor: Markdown formatted as typed, with the format pill; files go to the task in To Do.
+                MarkdownEditor(text: Binding(get: { editedNotes ?? current.notes }, set: { editedNotes = $0 }), isEditing: $editingNotes,
+                               model: notesEditor, topInset: 0, compact: true,
+                               attachFiles: { uploads in
+                                   // All go to the task in To Do; images also show in the note where they were dropped or pasted.
+                                   store.attach(uploads, to: current)
+                                   let images = uploads.filter { $0.type.hasPrefix("image/") }
+                                   return images.isEmpty ? nil : images.map { NoteAttachment.markdown(label: $0.name, path: TaskFile.notePath($0.name), isImage: true) }
+                                       .joined(separator: "\n")
+                               },
+                               loadAttachment: { await store.taskImage($0, in: current) })
+                    .frame(height: min(max(notesEditor.contentHeight, 22), 420))
                     .overlay(alignment: .topLeading) {
-                        if (editedNotes ?? current.notes).isEmpty {
+                        if !editingNotes, (editedNotes ?? current.notes).isEmpty {
                             Text("Add note").foregroundStyle(Color.subtle).allowsHitTesting(false)
                         }
                     }
+                    .onChange(of: editingNotes) { _, editing in if !editing { saveNotes() } }
                     .accessibilityLabel("Note")
+                #else
+                if !editingNotes, !(editedNotes ?? current.notes).isEmpty {
+                    Text(renderMarkdown(editedNotes ?? current.notes))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: editNotes)
+                        .help("Click to edit. Markdown is formatted.")
+                        .accessibilityAction(named: "Edit note", editNotes)
+                } else {
+                    // As tall as its text (a line spare for the next one), up to a point; then it scrolls.
+                    Text((editedNotes ?? current.notes) + "\n ")
+                        .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
+                        .frame(maxHeight: 420)
+                        .hidden()
+                        .overlay {
+                            TextEditor(text: Binding(get: { editedNotes ?? current.notes }, set: { editedNotes = $0 }))
+                                .focused($notesFocused)
+                                .onChange(of: notesFocused) { _, focused in editingNotes = focused }
+                                .scrollContentBackground(.hidden)
+                                .scrollIndicators(.never)
+                                .padding(.horizontal, -5)   // TextEditor insets its text; align it with the labels
+                        }
+                        .overlay(alignment: .topLeading) {
+                            if (editedNotes ?? current.notes).isEmpty {
+                                Text("Add note").foregroundStyle(Color.subtle).allowsHitTesting(false)
+                            }
+                        }
+                        .accessibilityLabel("Note")
+                }
+                #endif
             }
-            TaskFilesRow(task: current)
+            TaskFilesRow(task: current, inNote: editedNotes ?? current.notes)
         }
         .font(.callout)
         .padding(16)

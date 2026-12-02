@@ -106,9 +106,17 @@ func uploads(from providers: [NSItemProvider]) async -> [Upload] {
 struct TaskFilesRow: View {
     @Environment(AppStore.self) private var store
     let task: TodoTask
+    var inNote = ""   // the note: images shown in it (on the Mac) aren't shown again here
     @State private var preview: URL?
 
-    private var files: [TaskFile] { store.taskFiles[task.id] ?? [] }
+    private var files: [TaskFile] {
+        let all = store.taskFiles[task.id] ?? []
+        #if os(macOS)
+        return all.filter { !($0.isImage && inNote.contains("](\(TaskFile.notePath($0.name)))")) }
+        #else
+        return all
+        #endif
+    }
     private var uploading: [String] { store.uploading[task.id] ?? [] }
 
     var body: some View {
