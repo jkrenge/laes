@@ -493,10 +493,12 @@ struct TaskListView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .card()
             if let task = selected {
-                ScrollView {
-                    TaskDetails(task: task, close: { selectedID = nil })
-                        .id(selectedID)   // fresh state per task; the old one saves its note as it goes
-                        .padding(.top, 4)   // with its own 16 pt: the 20 pt and 24 pt the list's card keeps
+                GeometryReader { geo in
+                    ScrollView {
+                        TaskDetails(task: task, close: { selectedID = nil }, fill: geo.size.height - 4)
+                            .id(selectedID)   // fresh state per task; the old one saves its note as it goes
+                            .padding(.top, 4)   // with its own 16 pt: the 20 pt and 24 pt the list's card keeps
+                    }
                 }
                 .frame(width: 336)
                 .card()

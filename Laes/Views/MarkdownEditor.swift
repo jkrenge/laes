@@ -132,7 +132,8 @@ struct MarkdownEditor: NSViewRepresentable {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = compact ? NoteScrollView() : NSScrollView()
+        (scroll as? NoteScrollView)?.onResize = { [weak coordinator = context.coordinator] in coordinator?.revealCursor() }   // a new line made it taller
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
@@ -231,13 +232,29 @@ struct MarkdownEditor: NSViewRepresentable {
         func textViewDidChangeSelection(_ notification: Notification) {
             if !parent.model.commandHeld { parent.model.pinned = false }
             updatePill()
+            DispatchQueue.main.async { self.revealCursor() }
+        }
+
+        /// A task's note doesn't scroll itself: the details around it scroll to keep the cursor in view.
+        func revealCursor() {
+            guard parent.compact, let textView, textView.isEditable, textView.window?.firstResponder === textView,
+                  let scroll = textView.enclosingScrollView, let rect = textView.selectionRect(of: textView.selectedRange()) else { return }
+            scroll.scrollToVisible(scroll.convert(rect.insetBy(dx: 0, dy: -12), from: textView))
         }
 
         @objc func scrolled() { updatePill() }
 
+        /// The text's own height, not the view's: a text view in a scroll view stays at least as tall as what shows of it,
+        /// so it would only ever grow.
         @objc func resized() {
-            guard let height = textView?.frame.height, abs(height - parent.model.contentHeight) > 0.5 else { return }
+            guard let textView, let manager = textView.layoutManager, let container = textView.textContainer else { return }
+            let height = ceil(manager.usedRect(for: container).height + 2 * textView.textContainerInset.height)
+            guard abs(height - parent.model.contentHeight) > 0.5 else { return }
             DispatchQueue.main.async { self.parent.model.contentHeight = height }   // not during a view update
+        }
+
+        func layoutManager(_ manager: NSLayoutManager, didCompleteLayoutFor container: NSTextContainer?, atEnd: Bool) {
+            if atEnd, parent.compact { resized() }
         }
 
         func textDidEndEditing(_ notification: Notification) { hidePill() }
@@ -1036,5 +1053,22 @@ private final class MenuAction: NSObject {
 extension MarkdownTextView: QLPreviewPanelDataSource {
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewURL == nil ? 0 : 1 }
     func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! { previewURL as NSURL? }
+}
+
+/// A task's note: its scroll bar floats over the text, so showing it doesn't narrow the text, rewrap it and change the
+/// height the note is sized to. While all of it shows, the wheel scrolls the details around it instead.
+final class NoteScrollView: NSScrollView {
+    override var scrollerStyle: NSScroller.Style { get { .overlay } set {} }
+    var onResize: (() -> Void)?
+
+    override func setFrameSize(_ size: NSSize) {
+        let grew = size.height > frame.height
+        super.setFrameSize(size)
+        if grew { onResize?() }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if (documentView?.frame.height ?? 0) <= contentView.bounds.height + 1 { nextResponder?.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
+    }
 }
 #endif

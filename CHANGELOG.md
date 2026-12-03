@@ -2,6 +2,11 @@
 
 What changed in lães, newest first. The website shows the same list at [laesapp.com/changelog](https://laesapp.com/changelog/).
 
+## 1.0 (build 17), 2 December 2026
+
+- On the Mac, a task's note no longer flickers or cuts off its first lines when it holds long links. It is as tall as its text; a long note scrolls the whole details pane, which follows the cursor as you type.
+- On the Mac, clicking the empty space below a task's details starts its note.
+
 ## 1.0 (build 16), 1 December 2026
 
 - Notes read more easily: lines sit a little further apart, and headings get room above them (not the first) and a small gap below. On iPhone and iPad too.
