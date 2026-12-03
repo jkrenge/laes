@@ -306,6 +306,8 @@ struct TaskDetails: View {
     @Environment(\.dismiss) private var dismiss
     let task: TodoTask
     var close: (() -> Void)?   // set when shown in a panel instead of a popover
+    var fill: CGFloat?   // the panel's height: the space below the details starts the note too
+    @State private var shownHeight: CGFloat = 0
     @State private var newStep = ""
     @State private var editedNotes: String?   // nil until the user types
     @State private var editingNotes = false   // otherwise a non-empty note is shown formatted
@@ -462,7 +464,8 @@ struct TaskDetails: View {
                                        .joined(separator: "\n")
                                },
                                loadAttachment: { await store.taskImage($0, in: current) })
-                    .frame(height: min(max(notesEditor.contentHeight, 22), 420))
+                    // As tall as its text: in the panel, the details scroll; in a popover, the note scrolls past 420 pt.
+                    .frame(height: min(max(notesEditor.contentHeight, 22), close == nil ? 420 : .infinity))
                     .overlay(alignment: .topLeading) {
                         if !editingNotes, (editedNotes ?? current.notes).isEmpty {
                             Text("Add note").foregroundStyle(Color.subtle).allowsHitTesting(false)
@@ -505,6 +508,15 @@ struct TaskDetails: View {
         }
         .font(.callout)
         .padding(16)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
+        .frame(minHeight: fill, alignment: .top)
+        .background(alignment: .bottom) {
+            if let fill, !current.notesReadOnly {
+                Color.clear.frame(height: max(0, fill - shownHeight)).contentShape(Rectangle())
+                    .onTapGesture { editingNotes = true }
+                    .accessibilityHidden(true)
+            }
+        }
         .detailsFrame(width: 320)
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in   // files from Finder, images from other apps
             Task { store.attach(await uploads(from: providers), to: current) }
