@@ -51,6 +51,7 @@ open Laes.xcodeproj
 - Schemes: **Laes** is the Mac app, **LaesiOS** the iPhone and iPad app.
 - Tests run on the Mac: `xcodebuild -project Laes.xcodeproj -scheme Laes -destination 'platform=macOS' test`
 - Launch the Mac app with `-demo` to see sample data without signing in.
+- UX end-to-end tests: `Scripts/uitest.sh` clicks through the critical flows (add a task with a typed date, complete a task, write a note) in the iPhone app on sample data, on the first available iPhone simulator (`SIM="iPhone 17 Pro"` picks another). Add flows to `LaesiOSUITests/CriticalFlowsTests.swift`.
 
 ### Microsoft sign-in
 
