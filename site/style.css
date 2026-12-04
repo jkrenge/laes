@@ -280,6 +280,14 @@ section { padding: 0 24px; }
 .agent .msg.ai { background: #101018; color: #e8e8f2; }
 .agent .tool { color: #c9c8ff; background: rgb(255 255 255 / .12); }
 
+/* Ask: the iPhone tab beside two real answers */
+.ask .fine-print { margin: 18px 0 0; color: var(--muted); font-size: .9rem; }
+.ask-demo { margin: 0; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: clamp(20px, 3vw, 36px); align-items: center; }
+.ask-demo .chat { width: 100%; }
+.ask-demo .msg.ai b { color: var(--ink); font-weight: 600; }
+.ask-demo figcaption { grid-column: 1 / -1; color: var(--muted); font-size: .92rem; }
+@media (max-width: 560px) { .ask-demo { grid-template-columns: 1fr; } .ask-demo .phone { width: min(260px, 70%); justify-self: center; } }
+
 /* The three views */
 .views { padding-top: clamp(96px, 12vw, 160px); }
 .view { max-width: var(--max); margin: 0 auto clamp(72px, 9vw, 120px); display: grid; grid-template-columns: 5fr 7fr; gap: clamp(32px, 5vw, 64px); align-items: center; }

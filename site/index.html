@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>lães (say “lanes”) — calendar, tasks and notes for Microsoft 365</title>
-<meta name="description" content="lães, pronounced “lanes”, is one interface for your Outlook calendar, Microsoft To Do tasks and Markdown notes, on Mac, iPhone and iPad. Two weeks at a time, with a built-in MCP server so the AI tools on your Mac can plan with you.">
+<meta name="description" content="lães, pronounced “lanes”, is one interface for your Outlook calendar, Microsoft To Do tasks and Markdown notes, on Mac, iPhone and iPad. Two weeks at a time, with answers from Apple Intelligence on your device and a built-in MCP server so the AI tools on your Mac can plan with you.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e0e13" media="(prefers-color-scheme: dark)">
@@ -26,6 +26,7 @@
   <nav aria-label="Main">
     <a href="#connect">Your data</a>
     <a href="#plan">Planning</a>
+    <a href="#ask">Ask</a>
     <a href="#agent">Agent</a>
     <a href="#views">Views</a>
     <a href="#custom">Make it yours</a>
@@ -69,15 +70,15 @@
       <div class="stage">
         <div class="shot is-current" role="group" aria-roledescription="slide" aria-label="Weeks, 1 of 3">
           <div class="mac"><img src="img/mac-weeks-1920.webp" srcset="img/mac-weeks-960.webp 960w, img/mac-weeks-1920.webp 1920w" sizes="(min-width: 1100px) 840px, 84vw" width="1920" height="1280" fetchpriority="high" alt="lães on the Mac: two weeks from Saturday to Friday, each day with its tasks on top and its meetings below, and a search field in the middle of the toolbar."></div>
-          <div class="phone"><img src="img/ios-calendar-600.webp" width="600" height="1299" alt="lães on iPhone: three days side by side with the same tasks and meetings."></div>
+          <div class="phone"><img src="img/ios-calendar-600.webp" width="600" height="1304" alt="lães on iPhone: today and the next two days side by side with the same tasks and meetings, and an Ask tab beside Calendar, Tasks and Notes."></div>
         </div>
         <div class="shot" role="group" aria-roledescription="slide" aria-label="Tasks, 2 of 3">
           <div class="mac"><img src="img/mac-tasks-1920.webp" srcset="img/mac-tasks-960.webp 960w, img/mac-tasks-1920.webp 1920w" sizes="(min-width: 1100px) 840px, 84vw" width="1920" height="1280" decoding="async" alt="The Tasks view on the Mac: the lists on the left, the Planned tasks on a card, and one task's details on a second card."></div>
-          <div class="phone"><img src="img/ios-tasks-600.webp" width="600" height="1299" decoding="async" alt="The same Planned list on iPhone, with the list name and due day in each row."></div>
+          <div class="phone"><img src="img/ios-tasks-600.webp" width="600" height="1304" decoding="async" alt="The same Planned list on iPhone, with the list name and due day in each row."></div>
         </div>
         <div class="shot" role="group" aria-roledescription="slide" aria-label="Notes, 3 of 3">
-          <div class="mac"><img src="img/mac-notes-1920.webp" srcset="img/mac-notes-960.webp 960w, img/mac-notes-1920.webp 1920w" sizes="(min-width: 1100px) 840px, 84vw" width="1920" height="1280" decoding="async" alt="A Markdown note on the Mac, linked to the Weekly sync meeting, with its agenda as a checklist."></div>
-          <div class="phone"><img src="img/ios-note-600.webp" width="600" height="1299" decoding="async" alt="The same note on iPhone."></div>
+          <div class="mac"><img src="img/mac-notes-1920.webp" srcset="img/mac-notes-960.webp 960w, img/mac-notes-1920.webp 1920w" sizes="(min-width: 1100px) 840px, 84vw" width="1920" height="1280" decoding="async" alt="A Markdown note on the Mac, linked to the Weekly sync meeting, with its agenda as a checklist and a Projects folder in the notes list."></div>
+          <div class="phone"><img src="img/ios-note-600.webp" width="600" height="1304" decoding="async" alt="The same note on iPhone."></div>
         </div>
       </div>
 
@@ -115,7 +116,7 @@
       </div>
       <div>
         <h3>Notes are files</h3>
-        <p>Markdown in a OneDrive folder only lães uses. Open them anywhere, keep them forever.</p>
+        <p>Markdown in a OneDrive folder only lães uses, sorted into folders if you like. Open them anywhere, keep them forever.</p>
       </div>
       <div>
         <h3>Native, nothing else</h3>
@@ -177,6 +178,33 @@
     </figure>
   </section>
 
+  <!-- Ask: on-device answers -->
+  <section class="plan ask" id="ask" aria-labelledby="ask-title">
+    <div class="plan-copy">
+      <p class="eyebrow">Ask lães</p>
+      <h2 id="ask-title">Ask your week a question. The answer stays on your device.</h2>
+      <p class="lede">On iPhone, Ask has its own tab; on the Mac, type in search and press Tab. Apple Intelligence reads your meetings, to-dos and notes and answers in a sentence or two. Everything it mentions is a link that opens it.</p>
+      <ul class="ticks dark-on-light">
+        <li><b>Written on your device.</b> No server, no account, no cloud model. Your questions and your data don't leave it.</li>
+        <li><b>Smarter capture.</b> Type “call dad dec 24 in CRM, every year” and lães picks the day, the repeat and the right list, even one with an emoji in its name.</li>
+        <li><b>Prepare for a meeting.</b> On the Mac, a short briefing from its notes and open to-dos.</li>
+        <li><b>Respects the eye.</b> What you hide stays out of every answer.</li>
+      </ul>
+      <p class="fine-print">Needs Apple Intelligence: iOS 26 or macOS 26 on a device that supports it.</p>
+    </div>
+
+    <figure class="ask-demo" aria-labelledby="ask-caption">
+      <div class="phone"><img src="img/ios-ask-600.webp" width="600" height="1304" loading="lazy" alt="The Ask tab on iPhone: a note that answers are written on the iPhone, suggested questions such as “What’s on today?”, and a field to ask about your week."></div>
+      <div class="chat" role="group" aria-label="Two questions answered by lães on sample data">
+        <p class="msg you">What meetings do I have tomorrow?</p>
+        <p class="msg ai">You have two meetings tomorrow: <b>Team retro</b> and <b>Pricing workshop</b>.</p>
+        <p class="msg you">When is the budget review?</p>
+        <p class="msg ai">The budget review is on Monday, 30 November, from 10:00 to 11:30, in Room 2.14.</p>
+      </div>
+      <figcaption id="ask-caption">Real answers from Apple Intelligence on the sample data, in under three seconds.</figcaption>
+    </figure>
+  </section>
+
   <!-- Agent -->
   <section class="agent" id="agent" aria-labelledby="agent-title">
     <img class="float-agent" src="img/sticker-white-tilde.webp" alt="" width="240" height="204">
@@ -224,12 +252,13 @@
         <ul class="points">
           <li>Drag a task to another day to move its due date</li>
           <li>Categories keep the colours you gave them in Outlook</li>
-          <li>On iPhone, three days at a time; on iPad, both weeks</li>
+          <li>Long meeting titles wrap instead of being cut off</li>
+          <li>On iPhone, one week; on iPad, both weeks</li>
         </ul>
       </div>
       <div class="view-stage duo">
         <div class="mac"><img src="img/mac-weeks-960.webp" srcset="img/mac-weeks-960.webp 960w, img/mac-weeks-1920.webp 1920w" sizes="(min-width: 1100px) 620px, 90vw" width="1920" height="1280" loading="lazy" alt="The two-week view on the Mac with tasks and meetings for each day."></div>
-        <div class="phone"><img src="img/ios-calendar-600.webp" width="600" height="1299" loading="lazy" alt="The iPhone calendar showing three days."></div>
+        <div class="phone"><img src="img/ios-calendar-600.webp" width="600" height="1304" loading="lazy" alt="The iPhone calendar, three days of the week at a time."></div>
       </div>
     </article>
 
@@ -237,7 +266,7 @@
       <div class="view-copy">
         <p class="step"><img src="img/sticker-tick.webp" alt="" width="97" height="96">Tasks</p>
         <h3 id="view-tasks">To-dos with a due day, not a someday</h3>
-        <p>Every Microsoft To Do list, with Planned one click from Overdue &amp; Today. Type “friday” or “star” into a new task and lães sets the day and the star for you. A task’s steps, reminder and note open on a card beside the list.</p>
+        <p>Every Microsoft To Do list, with Planned one click from Overdue &amp; Today. Type “friday”, “Dec 24”, “12/24” or “star” into a new task and lães sets the day and the star for you. A task’s steps, reminder and note open on a card beside the list.</p>
         <ul class="points">
           <li>Completed shows what you finished, by day, and lets you reopen it</li>
           <li>Repeating tasks bring up their next occurrence by themselves</li>
@@ -246,7 +275,7 @@
       </div>
       <div class="view-stage duo">
         <div class="mac"><img src="img/mac-tasks-960.webp" srcset="img/mac-tasks-960.webp 960w, img/mac-tasks-1920.webp 1920w" sizes="(min-width: 1100px) 620px, 90vw" width="1920" height="1280" loading="lazy" alt="The Planned task list on the Mac with one task’s details on a card beside it."></div>
-        <div class="phone"><img src="img/ios-drawer-600.webp" width="600" height="1299" loading="lazy" alt="A task's details in a drawer on iPhone."></div>
+        <div class="phone"><img src="img/ios-drawer-600.webp" width="600" height="1304" loading="lazy" alt="A task's details in a drawer on iPhone."></div>
       </div>
     </article>
 
@@ -256,14 +285,14 @@
         <h3 id="view-notes">Notes that know their meeting</h3>
         <p>Link a note to a meeting and lães reminds you five minutes before it starts. Notes are plain Markdown: headings, lists, links, and to-dos you tick while reading. The formatting shows as you type and steps aside when you stop.</p>
         <ul class="points">
-          <li>Every note is a file in your own OneDrive</li>
+          <li>Every note is a file in your own OneDrive, and folders in lães are folders there</li>
           <li>On iPhone, a row of formatting keys sits above the keyboard</li>
           <li>Notes your AI assistant writes show up after the next refresh</li>
         </ul>
       </div>
       <div class="view-stage duo">
         <div class="mac"><img src="img/mac-notes-960.webp" srcset="img/mac-notes-960.webp 960w, img/mac-notes-1920.webp 1920w" sizes="(min-width: 1100px) 620px, 90vw" width="1920" height="1280" loading="lazy" alt="A meeting note on the Mac with its agenda as a checklist."></div>
-        <div class="phone"><img src="img/ios-markdown-600.webp" width="600" height="1299" loading="lazy" alt="Editing a note's Markdown on iPhone with a formatting bar above the keyboard."></div>
+        <div class="phone"><img src="img/ios-markdown-600.webp" width="600" height="1304" loading="lazy" alt="Editing a note's Markdown on iPhone with a formatting bar above the keyboard."></div>
       </div>
     </article>
 
@@ -271,9 +300,9 @@
       <div>
         <p class="step">Search <kbd>⌘F</kbd></p>
         <h3 id="search-title">One search for anything</h3>
-        <p>Tasks, done ones too, notes and meetings from months around today, in one field in the toolbar. Typos are forgiven, and what belongs to the view you are in comes first.</p>
+        <p>Tasks, done ones too, notes and meetings from months around today, in one field in the toolbar. Typos are forgiven, and what belongs to the view you are in comes first. Press Tab to ask lães instead, or ⌘Return to add what you typed as a task, meeting or note.</p>
       </div>
-      <div class="mac"><img src="img/mac-search-1280.webp" width="1280" height="640" loading="lazy" alt="The search field in the Mac toolbar with results grouped into Meetings, Tasks and Notes."></div>
+      <div class="mac"><img src="img/mac-search-1280.webp" width="1280" height="640" loading="lazy" alt="The search field in the Mac toolbar: Ask lães, a row that adds what you typed as a task, then results grouped into Meetings and Tasks."></div>
     </article>
   </section>
 
