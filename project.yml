@@ -58,6 +58,8 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "18.0"
+    scheme:
+      testTargets: [LaesiOSUITests]
     sources:
       # The Mac app's code minus its window shell; LaesiOS holds the touch screens.
       - path: Laes
@@ -134,3 +136,17 @@ targets:
     sources: [LaesTests]
     dependencies:
       - target: Laes
+  # Clicks through the critical flows on the iPhone app's sample data (-demo). Run Scripts/uitest.sh.
+  LaesiOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources: [LaesiOSUITests]
+    dependencies:
+      - target: LaesiOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.laes.LaesiOSUITests
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated   # XCTestCase's own methods aren't on the main actor; the tests are
+        TARGETED_DEVICE_FAMILY: "1,2"
