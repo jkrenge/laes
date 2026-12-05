@@ -5,6 +5,7 @@ struct NotesScreen: View {
     @Environment(AppStore.self) private var store
     @State private var query = ""
     @State private var selected: String?   // the open note's file name
+    @State private var newFolder = false
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var note: Note? { store.visibleNotes.first { $0.name == selected } }
@@ -58,7 +59,7 @@ struct NotesScreen: View {
             if let error = store.notesError {
                 Text(error).font(.footnote).foregroundStyle(Color.overdue)
             }
-            ForEach(store.noteRows(matching: query)) { hit in
+            NoteTree(hits: store.noteRows(matching: query), searching: !query.trimmingCharacters(in: .whitespaces).isEmpty, selected: $selected) { hit in
                 if sizeClass == .regular {
                     SidebarRow(isSelected: selected == hit.note.name, action: { selected = hit.note.name }) { NoteRow(hit: hit) }
                 } else {
@@ -67,7 +68,10 @@ struct NotesScreen: View {
             }
             Button("New Note", systemImage: "plus") { selected = store.addNote().name }
                 .listRowSeparator(sizeClass == .regular ? .hidden : .automatic)
+            Button("New Folder", systemImage: "folder.badge.plus") { newFolder = true }
+                .listRowSeparator(sizeClass == .regular ? .hidden : .automatic)
         }
+        .modifier(NewNoteFolder(isPresented: $newFolder))
         .refreshable { await store.refresh() }
     }
 }

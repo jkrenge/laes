@@ -2,6 +2,21 @@
 
 What changed in lães, newest first. The website shows the same list at [laesapp.com/changelog](https://laesapp.com/changelog/).
 
+## 1.0 (build 18), 5 December 2026
+
+- Ask on iPhone and iPad: a fourth tab, where Apple Intelligence is available, to ask about your calendar, tasks and notes. Answers are written on the device and list the items they used; tap one to open it. Private items hidden with the eye stay out.
+- Live Activities on iPhone: 10 minutes before a meeting, a countdown with a Join button appears on the Lock Screen and in the Dynamic Island. They cover the next four meetings today and tomorrow, and are set up whenever you open lães.
+- Note folders: folders in your lães OneDrive folder show as groups in the notes list. Make one with New Folder, right-click (or press and hold) a note for Move To, or a folder for New Note. One level deep for now.
+- A note folder can be private: right-click or press and hold it, or pick it in Settings › Private Group. Its notes hide with the rest of the private group.
+- More date formats when adding a task: Dec 24, 24 Dec, December 24th 2027, 2026-12-24, 12/24, 24.12. A date without a year means the next one.
+- Adding a task from search with ⌘↩ uses what the row shows, not an earlier reading from mid-typing.
+- Lists named with an emoji in To Do ("👥 CRM") are found by their name ("in CRM"), typed or picked by Apple Intelligence.
+- On the Mac, long meeting titles wrap onto as many lines as the block has room for, and the meeting's details are wider.
+- Ticked steps are struck through.
+- Done no longer moves the note's first lines: on the Mac the text wraps around it, on iPhone and iPad it sits above the keyboard.
+- On iPhone, tapping Calendar while you're on it goes back to today.
+- Faster on the Mac with a lot of data: search, paging the weeks, switching views and the task list do less work.
+
 ## 1.0 (build 17), 2 December 2026
 
 - On the Mac, a task's note no longer flickers or cuts off its first lines when it holds long links. It is as tall as its text; a long note scrolls the whole details pane, which follows the cursor as you type.

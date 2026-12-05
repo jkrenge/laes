@@ -114,11 +114,13 @@ struct GraphClient {
     }
 
     private struct DriveItem: Decodable {
+        struct Folder: Decodable {}
         var name: String
         var eTag: String?
         var lastModifiedDateTime: String?
         var download: URL?
-        enum CodingKeys: String, CodingKey { case name, eTag, lastModifiedDateTime, download = "@microsoft.graph.downloadUrl" }
+        var folder: Folder?
+        enum CodingKeys: String, CodingKey { case name, eTag, lastModifiedDateTime, folder, download = "@microsoft.graph.downloadUrl" }
 
         var file: NoteFile {
             let modified = lastModifiedDateTime.flatMap { (try? Date($0, strategy: .iso8601)) ?? (try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) }
@@ -128,11 +130,36 @@ struct GraphClient {
 
     private static let notesFolder = base + "/me/drive/special/approot"
 
-    func noteFiles() async throws -> [NoteFile] {
-        try await paged(URL(string: Self.notesFolder + "/children?$top=200")!) { data in
-            let page = try JSONDecoder().decode(OData<DriveItem>.self, from: data)
-            return Page(items: page.value.filter { $0.name.hasSuffix(".md") }.map(\.file), next: page.next)
+    /// The notes, those in a folder named "Folder/Note.md", and the folders, empty ones too.
+    /// shortcut: one level of folders; notes in a folder's folders aren't read. Recurse if people nest them.
+    func noteFiles() async throws -> (files: [NoteFile], folders: [String]) {
+        func children(_ folder: String) async throws -> [DriveItem] {
+            var components = URLComponents(string: Self.notesFolder)!
+            if !folder.isEmpty { components.path += ":/\(folder):" }
+            components.path += "/children"
+            components.query = "$top=200"
+            return try await paged(components.url!) { data in
+                let page = try JSONDecoder().decode(OData<DriveItem>.self, from: data)
+                return Page(items: page.value, next: page.next)
+            }
         }
+        let root = try await children("")
+        let folders = root.filter { $0.folder != nil && $0.name != noteAttachmentsFolder }.map(\.name)
+        var files = root.filter { $0.name.hasSuffix(".md") }.map(\.file)
+        for folder in folders {
+            files += try await children(folder).filter { $0.folder == nil && $0.name.hasSuffix(".md") }.map {
+                var file = $0.file
+                file.name = folder + "/" + file.name
+                return file
+            }
+        }
+        return (files, folders)
+    }
+
+    /// A folder for notes; one that is there already is fine.
+    func createNoteFolder(_ name: String) async throws {
+        let body: [String: Any] = ["name": name, "folder": [String: Any](), "@microsoft.graph.conflictBehavior": "fail"]
+        do { try await write(URL(string: Self.notesFolder + "/children")!, "POST", body) } catch let error as GraphError where error.status == 409 {}
     }
 
     func noteText(_ file: NoteFile) async throws -> String {

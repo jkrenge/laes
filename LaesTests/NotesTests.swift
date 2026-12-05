@@ -69,10 +69,26 @@ import Testing
     #expect(searchNotes(notes, "  ").isEmpty)
 }
 
+@Test func noteSearchSeesEditedText() {
+    var notes = [Note(name: "a.md", text: "Budget review"), Note(name: "b.md", text: "Groceries")]
+    #expect(searchNotes(notes, "budget").map(\.note.name) == ["a.md"])
+    notes[0].text = "Holiday plans"   // same name, new text: the cached words must not be reused
+    #expect(searchNotes(notes, "budget").isEmpty)
+    #expect(searchNotes(notes, "holiday").map(\.note.name) == ["a.md"])
+}
+
 @Test func noteFileNamesAreLegalAndUnique() {
     #expect(noteFileName(for: "Q1: plan / draft?", taken: []) == "Q1  plan   draft.md")
     #expect(noteFileName(for: "Plan", taken: ["plan.md", "Plan 2.md"]) == "Plan 3.md")
     #expect(noteFileName(for: " . ", taken: []) == "Note.md")
+}
+
+@Test func notesLiveInFolders() {
+    #expect(noteFileName(for: "Plan", in: "Projects", taken: ["Plan.md", "projects/plan.md"]) == "Projects/Plan 2.md")
+    let note = Note(name: "Projects/Plan.md", text: "Some text")
+    #expect(note.folder == "Projects" && note.fileName == "Plan.md" && note.title == "Plan")
+    #expect(Note(name: "Plan.md", text: "").folder == "")
+    #expect(oneDriveName(" Q1/Q2: plans. ") == "Q1 Q2  plans")
 }
 
 @Test func remindersComeFromTheNotesEvenForMeetingsNotOnScreen() {
@@ -94,10 +110,14 @@ import Testing
 
 @Test func settingsNoteReadsBackWhatItWrote() throws {
     let settings = SharedSettings(showPrivate: false, privateCategories: ["Private", "Family"], privateListIDs: ["L2"],
-                                  listOrder: ["L2", "L1"], firstWeekday: 2, firstHour: 8, lastHour: 19)
+                                  privateNoteFolders: ["Health", "Kids, school"], listOrder: ["L2", "L1"], firstWeekday: 2, firstHour: 8, lastHour: 19)
     let note = Note(name: settingsNoteName, text: settings.text(listNames: ["L1": "Work", "L2": "Home"]))
     #expect(note.isSettings && SharedSettings(note) == settings)
     #expect(note.body.contains("List order: Home, Work"))
+    #expect(note.body.contains("Private note folders: Health, Kids, school"))
+    // One written by a build from before folders could be private reads, and leaves this device's folders alone.
+    let older = Note(name: settingsNoteName, text: note.text.replacingOccurrences(of: "private_folders:", with: "unknown:"))
+    #expect(SharedSettings(older) != nil && SharedSettings(older)?.privateNoteFolders == nil)
     #expect(SharedSettings(Note(name: settingsNoteName, text: "# edited by hand")) == nil)
 }
 

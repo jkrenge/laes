@@ -50,18 +50,28 @@ struct EventBlock: View {
         HStack(alignment: .top, spacing: 0) {
             leadingBar.frame(width: 3)
             if size.height >= 10 {
+                #if os(macOS)
+                // As many lines as the block holds (13 pt each), the place on the last one when there are three or more.
+                let lines = max(1, Int((size.height - 1) / 13))
+                let location = lines >= 3 ? event.location : nil
+                #else
+                // iPhone and iPad: one line each; a narrow column would break the words.
+                let location = size.height >= 30 ? event.location : nil
+                let lines = location == nil ? 1 : 2
+                #endif
                 VStack(alignment: .leading, spacing: 0) {
                     Text(event.title)
                         .font(.system(size: 11, weight: .semibold))
                         .strikethrough(isDimmed)
-                    if size.height >= 30, let location = event.location {
-                        Text(location).font(.system(size: 11)).foregroundStyle(Color.subtle)
+                        .lineLimit(lines - (location == nil ? 0 : 1))
+                    if let location {
+                        Text(location).font(.system(size: 11)).foregroundStyle(Color.subtle).lineLimit(1)
                     }
                 }
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)   // the lines counted above, even where they overhang a point
                 .foregroundStyle(.primary)
                 .padding(.leading, 4)
-                .padding(.top, size.height >= 18 ? 2 : 0)
+                .padding(.top, size.height >= 18 ? 1 : 0)
                 Spacer(minLength: 0)
                 if size.width >= 90 { icons }
             } else {
@@ -131,6 +141,7 @@ struct EventDetails: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Circle().fill(color).frame(width: 9, height: 9)
                 Text(event.title).font(.headline).strikethrough(event.isCancelled || event.response == .declined)
+                    .fixedSize(horizontal: false, vertical: true)   // the whole title, on as many lines as it needs
             }
             Group {
                 Label(timeRangeText(event), systemImage: "clock")
@@ -199,7 +210,7 @@ struct EventDetails: View {
         }
         .textSelection(.enabled)
         .padding(16)
-        .detailsFrame(width: 290)
+        .detailsFrame(width: 360)
     }
 }
 

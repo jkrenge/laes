@@ -14,7 +14,7 @@ settings:
     CODE_SIGN_STYLE: Manual
     GENERATE_INFOPLIST_FILE: YES
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "17"
+    CURRENT_PROJECT_VERSION: "18"
 packages:
   # Crash reports, usage counts and feedback, sent to lães's own Cloudflare Worker.
   BoringKit:
@@ -81,6 +81,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)   # one version for iPhone and Mac
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UIBackgroundModes: [fetch]
+        NSSupportsLiveActivities: true   # the next meetings, with a countdown and Join (MeetingActivity.swift)
         BGTaskSchedulerPermittedIdentifiers: [app.laes.Laes.refresh]
         ITSAppUsesNonExemptEncryption: false   # only Apple's HTTPS, so uploads skip the export-compliance question
         INAlternativeAppNames:   # Siri: "lães" is said "lanes"
@@ -102,7 +103,8 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
-  # Read-only Today widgets for the Home Screen and Lock Screen, fed by the app's today.json in the App Group.
+  # Read-only Today widgets for the Home Screen and Lock Screen, fed by the app's today.json in the App Group,
+  # and the meetings' Live Activities.
   LaesWidgets:
     type: app-extension
     platform: iOS
@@ -110,6 +112,7 @@ targets:
     sources:
       - LaesWidgets
       - Laes/TodaySnapshot.swift
+      - Laes/MeetingActivity.swift
       - Laes/Models.swift
     entitlements:
       path: LaesWidgets/LaesWidgets.entitlements

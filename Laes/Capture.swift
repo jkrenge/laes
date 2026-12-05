@@ -39,8 +39,6 @@ struct Capture: Equatable {
 
 extension Capture {
     private static let weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]   // Calendar's order
-    private static let months = #"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"#
-    private static let monthNames = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
     /// Words left hanging once a date or time is taken out: "Lunch next" from "Lunch next Friday".
     private static let dangling: Set<String> = ["at", "on", "by", "for", "due", "from", "in", "every", "next", "this", "and", "-", "–"]
 
@@ -85,19 +83,6 @@ extension Capture {
             repeats = RepeatRule(unit: units[m[1].lowercased()]!)
         }
 
-        // A date: "on 12 Dec", "December 12th, 2027". Without a year, the next one to come.
-        func date(_ dayText: String, _ monthText: String, _ yearText: String) -> Date? {
-            guard let d = Int(dayText), let month = Self.monthNames.firstIndex(of: String(monthText.lowercased().prefix(3))) else { return nil }
-            let year = Int(yearText) ?? calendar.component(.year, from: today)
-            guard let date = calendar.date(from: DateComponents(year: year, month: month + 1, day: d)) else { return nil }
-            return yearText.isEmpty && date < today ? calendar.date(byAdding: .year, value: 1, to: date) : date
-        }
-        if let m = Self.take(#"\b(?:(?:on|by|due)\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+\#(Self.months)\b(?:\s+(\d{4})\b)?"#, from: &rest) {
-            day = date(m[1], m[2], m[3]) ?? day
-        } else if let m = Self.take(#"\b(?:(?:on|by|due)\s+)?\#(Self.months)\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(\d{4})\b)?"#, from: &rest) {
-            day = date(m[2], m[1], m[3]) ?? day
-        }
-
         // A time: "3pm", "3:30 pm", "15:00", "noon", "at 9". A bare "at 1" to "at 7" is the afternoon.
         if let m = Self.take(#"\b(?:at\s+)?(1[0-2]|0?[1-9])(?:[:.]([0-5]\d))?\s*(am|pm)\b"#, from: &rest) {
             time = (Int(m[1])! % 12 + (m[3].lowercased() == "pm" ? 12 : 0)) * 60 + (Int(m[2]) ?? 0)
@@ -124,8 +109,8 @@ extension Capture {
         // A list, for a task: "#Finance" or "in/to Finance (list)" is taken out of the title; the name alone picks it too.
         if kind == .task {
             let lists = lists.filter { !$0.isFlagged }
-            for list in lists.sorted(by: { $0.name.count > $1.name.count }) {
-                let name = NSRegularExpression.escapedPattern(for: list.name)
+            for list in lists.sorted(by: { $0.plainName.count > $1.plainName.count }) {
+                let name = NSRegularExpression.escapedPattern(for: list.plainName)
                 if Self.take(#"(?:#\#(name)|\b(?:in|to|on)\s+(?:the\s+|my\s+)?\#(name)(?:\s+list)?)\b"#, from: &rest) != nil
                     || (try? Regex(#"\b\#(name)\b"#).ignoresCase()).flatMap({ rest.firstMatch(of: $0) }) != nil {
                     listID = list.id
@@ -135,7 +120,7 @@ extension Capture {
             listID = listID ?? lists.first(where: \.isDefault)?.id ?? lists.first?.id
         }
 
-        // The add bars' own words: "today", "tomorrow", "on Friday", "next week", "star".
+        // The add bars' own words: "today", "on Friday", "Dec 24", "12/24", "star".
         let quick = QuickAdd(rest, now: now, calendar: calendar)
         rest = quick.title
         day = day ?? quick.due
@@ -144,10 +129,14 @@ extension Capture {
         title = Self.tidy(rest, or: original)
     }
 
+    private static var regexes: [String: Regex<AnyRegexOutput>] = [:]   // compiled once each: capture reads every letter typed
+
     /// Takes the first match of `pattern` (case ignored) out of `text`: its groups, the whole match first, "" for one
     /// that didn't take part. Nil if there is none.
     private static func take(_ pattern: String, from text: inout String) -> [String]? {
-        guard let regex = try? Regex(pattern).ignoresCase(), let match = text.firstMatch(of: regex) else { return nil }
+        guard let regex = regexes[pattern] ?? (try? Regex(pattern).ignoresCase()) else { return nil }
+        regexes[pattern] = regex
+        guard let match = text.firstMatch(of: regex) else { return nil }
         let groups = match.output.map { $0.substring.map(String.init) ?? "" }
         text.replaceSubrange(match.range, with: " ")
         return groups
@@ -243,7 +232,7 @@ extension CaptureModel {
         kind: meeting for a meeting or call at a time, note for something to write down, else task.
         title: short, in the user's own words and language, without the day, time, repeat or list.
         list: for a task, the one of these lists that fits it by name or meaning, written exactly as here, or none: \
-        \(lists.map(\.name).joined(separator: ", ")).
+        \(lists.map(\.plainName).joined(separator: ", ")).
         """
     }
 }
@@ -257,7 +246,7 @@ extension Capture {
         capture.kind = Kind(rawValue: made.kind) ?? kind
         let title = made.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { capture.title = title }
-        if let name = made.list, let list = lists.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+        if let name = made.list, let list = lists.first(where: { [$0.name, $0.plainName].contains { $0.caseInsensitiveCompare(name.trimmingCharacters(in: .whitespaces)) == .orderedSame } }) {
             capture.listID = list.id
         }
         if capture.kind == .task, capture.listID == nil { capture.listID = lists.first(where: \.isDefault)?.id ?? lists.first?.id }

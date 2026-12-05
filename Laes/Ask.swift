@@ -301,8 +301,18 @@ let askWritingRules = """
     /// Whether Ask is offered: the setting on, and the model usable.
     static var isOn: Bool { (UserDefaults.standard.object(forKey: "askEnabled") as? Bool ?? true) && unavailableReason == nil }
 
-    /// Why the model can't be used here, or nil if it can.
+    /// Why the model can't be used here, or nil if it can. Asked of the system at most every 10 seconds: the search
+    /// asks on each letter typed, and the answer only changes when Apple Intelligence is turned on or done downloading.
     static var unavailableReason: String? {
+        if let known = availability, known.at.timeIntervalSinceNow > -10 { return known.reason }
+        let reason = systemUnavailableReason
+        availability = (reason, .now)
+        return reason
+    }
+
+    private static var availability: (reason: String?, at: Date)?
+
+    private static var systemUnavailableReason: String? {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, iOS 26.0, *) {
             switch SystemLanguageModel.default.availability {

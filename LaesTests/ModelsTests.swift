@@ -29,6 +29,32 @@ import Foundation
     #expect(c.due == nil && c.title == "Plan Friday party")
 }
 
+@Test func quickAddReadsDates() {
+    let cal = Calendar.laes
+    let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 15))!
+    func day(_ d: Int, _ m: Int = 12, _ y: Int = 2026) -> Date { cal.date(from: DateComponents(year: y, month: m, day: d))! }
+    func due(_ text: String, monthFirst: Bool = true) -> Date? { QuickAdd(text, now: now, monthFirst: monthFirst).due }
+
+    let a = QuickAdd("Call my dad on Dec 24", now: now)
+    #expect(a.due == day(24) && a.title == "Call my dad")
+    #expect(due("Pay rent December 24th, 2027") == day(24, 12, 2027))
+    #expect(due("Pay rent 24 Dec") == day(24))
+    #expect(due("Pay rent 24. Dezember") == nil)   // English month names only
+    #expect(due("Pay rent 2026-12-24") == day(24))
+    #expect(due("Pay rent 12/24") == day(24))
+    #expect(due("Pay rent 3/4") == day(4, 3, 2027))   // gone this year: next year's
+    #expect(due("Pay rent 3/4", monthFirst: false) == day(3, 4, 2027))
+    #expect(due("Pay rent 24/12", monthFirst: true) == day(24))   // only a day can be over 12
+    #expect(due("Pay rent 12/24/27") == day(24, 12, 2027))
+    #expect(due("Pay rent 24.12.") == day(24))
+    #expect(due("Pay rent 24.12.2026") == day(24))
+    #expect(due("Pay rent 31/2") == nil)
+    #expect(due("Meet at 9.30") == nil)
+    #expect(due("Buy 2 apples") == nil)
+    #expect(QuickAdd("Prep on Friday for Dec 24", now: now).due == day(24))   // a date wins over a weekday
+    #expect(QuickAdd("Pay rent 12/24", now: now, ignoring: ["12/24"]).due == nil)
+}
+
 @Test func everyIconDesignHasAnIPhoneIcon() {
     let catalog = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("LaesiOS/Assets.xcassets")

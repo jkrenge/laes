@@ -4,13 +4,14 @@ import Foundation
 /// The app writes it to the App Group container after each change; the widget extension only reads it.
 /// Compiled into the apps and the extension, with Models.swift; nothing else.
 struct TodaySnapshot: Codable, Equatable, Sendable {
-    struct Meeting: Codable, Hashable, Identifiable, Sendable {
+    nonisolated struct Meeting: Codable, Hashable, Identifiable, Sendable {   // also a Live Activity's content
         var id: String
         var title: String
         var start: Date
         var end: Date
         var location: String?
         var isAllDay = false
+        var joinURL: URL?   // web links only, as everywhere in the app
     }
 
     struct Todo: Codable, Hashable, Identifiable, Sendable {
@@ -34,7 +35,8 @@ struct TodaySnapshot: Codable, Equatable, Sendable {
         let meetings = events
             .filter { !$0.isCancelled && $0.response != .declined && !$0.isRedacted && $0.start < end && $0.end > today }
             .sorted { ($0.start, $0.title) < ($1.start, $1.title) }
-            .map { Meeting(id: $0.id, title: $0.title, start: $0.start, end: $0.end, location: $0.location, isAllDay: $0.isAllDay) }
+            .map { Meeting(id: $0.id, title: $0.title, start: $0.start, end: $0.end, location: $0.location, isAllDay: $0.isAllDay,
+                          joinURL: $0.joinURL?.scheme == "https" ? $0.joinURL : nil) }
         let todos = tasks
             .compactMap { task in task.due.flatMap { $0 < end && task.completed == nil ? Todo(id: task.id, title: task.title, due: $0, listName: task.listName, isImportant: task.isImportant) : nil } }
             .sorted { ($0.due, $0.title) < ($1.due, $1.title) }
@@ -113,9 +115,10 @@ func entries(from snapshot: TodaySnapshot?, now: Date, calendar: Calendar) -> [T
     return dates.filter { $0 >= now && $0 <= midnight }.sorted().map { TodayEntry(snapshot, at: $0, calendar: calendar) }
 }
 
-/// The widgets' links into the app: laes://calendar, laes://tasks, laes://task/<id>, laes://event/<id>.
+/// The widgets' links into the app: laes://calendar, laes://tasks, laes://task/<id>, laes://event/<id>, and
+/// laes://join/<meeting link>, which the Live Activity's Join opens through the app.
 enum DeepLink: Equatable {
-    case calendar, tasks, task(String), event(String)
+    case calendar, tasks, task(String), event(String), join(URL)
 
     var url: URL {
         // Microsoft's ids hold "/", "+" and "=": everything but letters and digits is escaped.
@@ -125,6 +128,7 @@ enum DeepLink: Equatable {
         case .tasks: return URL(string: "laes://tasks")!
         case .task(let id): return URL(string: "laes://task/\(encode(id))")!
         case .event(let id): return URL(string: "laes://event/\(encode(id))")!
+        case .join(let link): return URL(string: "laes://join/\(encode(link.absoluteString))")!
         }
     }
 
@@ -136,6 +140,9 @@ enum DeepLink: Equatable {
         case "tasks": self = .tasks
         case "task" where !id.isEmpty: self = .task(id)
         case "event" where !id.isEmpty: self = .event(id)
+        case "join":
+            guard let link = URL(string: id), link.scheme == "https" else { return nil }
+            self = .join(link)
         default: return nil
         }
     }

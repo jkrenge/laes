@@ -3,7 +3,10 @@ import WidgetKit
 
 @main
 struct LaesWidgets: WidgetBundle {
-    var body: some Widget { TodayWidget() }
+    var body: some Widget {
+        TodayWidget()
+        MeetingLiveActivity()
+    }
 }
 
 struct TodayWidget: Widget {
@@ -29,7 +32,7 @@ struct Provider: TimelineProvider {
 }
 
 // The app's colours (Layout.swift), which the extension doesn't compile.
-private extension Color {
+extension Color {
     static func dynamic(light: UIColor, dark: UIColor) -> Color { Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light }) }
     /// parcelLab indigo, lighter on a dark background so small text stays readable.
     static let brandText = dynamic(light: UIColor(red: 0x3D / 255, green: 0x3A / 255, blue: 0xD3 / 255, alpha: 1),

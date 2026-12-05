@@ -8,6 +8,7 @@ struct CalendarScreen: View {
     @State private var leading: Date?   // leftmost visible day
     @State private var days: [Date] = []
     @State private var settled: Date?   // the leftmost day the user scrolled to: a rotation keeps it in view
+    var toToday = 0   // counts taps on the Calendar tab while it shows; each goes back to today
 
     static let gutter: CGFloat = 34
     static let hourHeight: CGFloat = 40   // on iPhone; iPad fits the hours to the screen, at least `minHourHeight`
@@ -85,6 +86,7 @@ struct CalendarScreen: View {
             days = (-120...400).map { Calendar.laes.date(byAdding: .day, value: $0, to: today)! }
             (leading, settled) = (today, today)
         }
+        .onChange(of: toToday) { withAnimation { (leading, settled) = (today, today) } }
         .onChange(of: leading) { _, day in
             if let day { store.show(day: day) }
         }
@@ -151,7 +153,7 @@ private struct DayCell: View {
             .accessibilityLabel((isToday ? "Today, " : "") + day.formatted(date: .complete, time: .omitted))
             .accessibilityAddTraits(.isHeader)
             Divider()
-            TodoSlot(day: day, now: now).frame(height: todoHeight)
+            TodoSlot(day: day, now: now, tasks: tasksDue(on: day, from: store.visibleTasks, today: now)).frame(height: todoHeight)
             Divider()
             VStack(spacing: 2) {
                 ForEach(allDay.prefix(allDay.count > 2 ? 1 : 2)) { event in

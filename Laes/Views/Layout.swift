@@ -37,10 +37,11 @@ func layoutEvents(_ events: [CalendarEvent]) -> [PlacedEvent] {
 func tasksDue(on day: Date, from tasks: [TodoTask], today: Date, calendar: Calendar = .laes) -> [TodoTask] {
     let todayStart = calendar.startOfDay(for: today)
     let isToday = calendar.isDate(day, inSameDayAs: today)
+    let dayRange = calendar.dateInterval(of: .day, for: day).map { $0.start..<$0.end }   // once, not per task
     return tasks
         .filter { task in
             guard let due = task.due else { return false }
-            return due < todayStart ? isToday : calendar.isDate(due, inSameDayAs: day)
+            return due < todayStart ? isToday : dayRange?.contains(due) ?? false
         }
         .sorted { ($0.due!, $0.title) < ($1.due!, $1.title) }
 }

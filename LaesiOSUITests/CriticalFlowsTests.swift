@@ -33,10 +33,10 @@ final class CriticalFlowsTests: XCTestCase {
     @MainActor func testCompleteTask() {
         launch()
         openPlanned()
-        let task = element(containing: "Renew parking permit")
+        let task = element(containing: "Send meeting notes")   // overdue whatever the day, so always in Planned
         tapWhenReady(task)
         tapWhenReady(app.buttons["Mark as Completed"])
-        XCTAssert(waitForAbsence(of: element(containing: "Renew parking permit")), "the completed task leaves Planned")
+        XCTAssert(waitForAbsence(of: element(containing: "Send meeting notes")), "the completed task leaves Planned")
     }
 
     /// Notes: a new note gets its title and text, and is listed by that title.
