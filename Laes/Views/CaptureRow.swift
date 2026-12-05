@@ -134,7 +134,8 @@ struct CaptureRow: View {
     private func clock(_ minutes: Int) -> String { String(format: "%02d:%02d", minutes / 60, minutes % 60) }
 
     private func add() {
-        store.add(capture, byModel: model.byModel, now: now)
+        // The model's live reading: a ⌘↩ shortcut can keep an action from a few keystrokes back ("Dec 2" of "Dec 24").
+        store.add(model.capture ?? capture, byModel: model.byModel, now: .now)
         added()
     }
 }

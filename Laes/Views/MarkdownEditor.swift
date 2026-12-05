@@ -129,6 +129,7 @@ struct MarkdownEditor: NSViewRepresentable {
     var compact = false   // a task's note: smaller text, no margins, and a click starts editing
     var attachFiles: ([Upload]) -> String? = { _ in nil }   // uploads the files; the Markdown to put in the note
     var loadAttachment: (String) async -> URL? = { _ in nil }   // a note's file on disk, by its path
+    var clearance = NSSize.zero   // compact: room kept at the text's top right for a button floating there
     @Environment(\.isEnabled) private var isEnabled
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -191,6 +192,7 @@ struct MarkdownEditor: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = scroll.documentView as? MarkdownTextView else { return }
+        if compact, textView.buttonsClearance != clearance { textView.buttonsClearance = clearance }
         if textView.string != text, !textView.hasMarkedText() { textView.string = text }   // changed elsewhere, by an AI tool say
         textView.isSelectable = isEnabled   // hidden behind another view: not reachable with Tab either
         if !isEnabled { context.coordinator.hidePill() }
@@ -579,13 +581,18 @@ final class MarkdownTextView: NSTextView {
     var fontSize: CGFloat = 14
     var editOnClick = false   // a single click starts editing, as in a task's note; links still open
     /// Room kept free at the text's top right for the buttons floating there, so a long first line wraps before them.
-    var buttonsClearance = NSSize.zero
+    var buttonsClearance = NSSize.zero { didSet { clearButtons() } }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        guard let container = textContainer, buttonsClearance.height > 0 else { return }
+        clearButtons()
+    }
+
+    private func clearButtons() {
+        guard let container = textContainer else { return }
         let rect = NSRect(x: container.size.width - buttonsClearance.width, y: 0, width: buttonsClearance.width, height: buttonsClearance.height)
-        if container.exclusionPaths.first?.bounds != rect { container.exclusionPaths = [NSBezierPath(rect: rect)] }
+        let paths = buttonsClearance.height > 0 ? [NSBezierPath(rect: rect)] : []
+        if container.exclusionPaths.map(\.bounds) != paths.map(\.bounds) { container.exclusionPaths = paths }
     }
 
     var onStartEditing: (() -> Void)?

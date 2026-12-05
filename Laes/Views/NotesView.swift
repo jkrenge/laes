@@ -6,12 +6,103 @@ extension AppStore {
 
     /// Newest first with the settings note last, or the best matches for a search.
     func noteRows(matching query: String) -> [NoteHit] {
+        let visible = visibleNotes
+        if let cache = noteRowsCache, cache.query == query, cache.notes == visible { return cache.rows }
+        let rows = makeNoteRows(visible, query)
+        noteRowsCache = (query, visible, rows)
+        return rows
+    }
+
+    private func makeNoteRows(_ visibleNotes: [Note], _ query: String) -> [NoteHit] {
         if !query.trimmingCharacters(in: .whitespaces).isEmpty { return searchNotes(visibleNotes, query, limit: 50) }
         let notes = visibleNotes.filter { !$0.isBlank && !$0.isSettings }.sorted { $0.modified > $1.modified }
         return (notes + visibleNotes.filter(\.isSettings)).map { note in
             let line = note.body.components(separatedBy: "\n").lazy.filter { !$0.hasPrefix("#") }.map(plainMarkdown).first { !$0.isEmpty } ?? ""
             return NoteHit(note: note, score: 0, snippet: String(line.prefix(200)))
         }
+    }
+}
+
+/// The notes list's rows: the notes at the top, then each folder, open or closed, with its notes; the settings note last.
+/// A search lists its matches without folders. Each note's menu moves it to another folder.
+struct NoteTree<Row: View>: View {
+    @Environment(AppStore.self) private var store
+    let hits: [NoteHit]
+    var searching = false
+    @Binding var selected: String?
+    @ViewBuilder let row: (NoteHit) -> Row
+    @State private var closed: Set<String> = []
+
+    var body: some View {
+        let folders = store.visibleNoteFolders   // once per update, not per row
+        if searching {
+            rows(hits, folders)
+        } else {
+            rows(hits.filter { $0.note.folder.isEmpty && !$0.note.isSettings }, folders)
+            ForEach(folders, id: \.self) { folder in
+                DisclosureGroup(isExpanded: Binding(get: { !closed.contains(folder) },
+                                                    set: { open in if open { closed.remove(folder) } else { closed.insert(folder) } })) {
+                    rows(hits.filter { $0.note.folder == folder }, folders)
+                } label: {
+                    Label {
+                        HStack(spacing: 4) {
+                            Text(folder)
+                            if store.privateNoteFolders.contains(folder) {
+                                Image(systemName: "eye.slash").font(.caption).foregroundStyle(Color.subtle).accessibilityLabel("Private")
+                            }
+                        }
+                    } icon: { Image(systemName: "folder") }
+                        .contextMenu {
+                            Button("New Note", systemImage: "square.and.pencil") { selected = store.addNote(in: folder).name }
+                            Toggle("Private", systemImage: "eye.slash", isOn: Binding(
+                                get: { store.privateNoteFolders.contains(folder) },
+                                set: { if $0 { store.privateNoteFolders.insert(folder) } else { store.privateNoteFolders.remove(folder) } }))
+                        }
+                }
+            }
+            rows(hits.filter(\.note.isSettings), folders)
+        }
+    }
+
+    private func rows(_ hits: [NoteHit], _ folders: [String]) -> some View {
+        ForEach(hits) { hit in
+            row(hit).contextMenu {
+                if !hit.note.isSettings, !folders.isEmpty {
+                    Menu("Move To", systemImage: "folder") {
+                        Button("Notes", systemImage: "tray") { move(hit.note, to: "") }.disabled(hit.note.folder.isEmpty)
+                        ForEach(folders, id: \.self) { folder in
+                            Button(folder, systemImage: "folder") { move(hit.note, to: folder) }.disabled(hit.note.folder == folder)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func move(_ note: Note, to folder: String) {
+        let name = store.moveNote(note, to: folder)
+        if selected == note.name { selected = name }
+    }
+}
+
+/// Asks for a new notes folder's name and makes it.
+struct NewNoteFolder: ViewModifier {
+    @Environment(AppStore.self) private var store
+    @Binding var isPresented: Bool
+    @State private var name = ""
+
+    func body(content: Content) -> some View {
+        content.alert("New Folder", isPresented: $isPresented) {
+            TextField("Name", text: $name)
+            Button("Create") {
+                let name = name
+                Task { await store.addNoteFolder(name) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("A folder in your OneDrive notes folder.")
+        }
+        .onChange(of: isPresented) { if isPresented { name = "" } }
     }
 }
 
@@ -383,6 +474,7 @@ struct NotesView: View {
     @Environment(AppStore.self) private var store
     var isShown = true   // hidden behind another view, its fields take no focus
     @State private var selected: String?
+    @State private var newFolder = false
     #if DEBUG
     /// `-shot` draws a selected row as a black bar, so the website's screenshots are taken with none selected.
     private var listSelection: Binding<String?> { ProcessInfo.processInfo.arguments.contains("-shot") ? .constant(nil) : $selected }
@@ -396,7 +488,9 @@ struct NotesView: View {
         } else {
             HStack(spacing: 10) {
                 // New Note sits in the list's inset, as New List does in Tasks. Searching is the toolbar's.
-                List(store.noteRows(matching: ""), selection: listSelection) { NoteRow(hit: $0).tag($0.note.name) }
+                List(selection: listSelection) {
+                    NoteTree(hits: store.noteRows(matching: ""), selected: $selected) { NoteRow(hit: $0).tag($0.note.name) }
+                }
                     .listStyle(.sidebar)
                     .scrollContentBackground(.hidden)
                     .safeAreaInset(edge: .top, spacing: 0) {
@@ -405,12 +499,19 @@ struct NotesView: View {
                         }
                     }
                     .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) {
-                        Button("New Note", systemImage: "plus") { selected = store.addNote().name }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(Color.subtle)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
+                        HStack {
+                            Button("New Note", systemImage: "plus") { selected = store.addNote().name }
+                            Spacer()
+                            Button("New Folder", systemImage: "folder.badge.plus") { newFolder = true }
+                                .labelStyle(.iconOnly)
+                                .help("New Folder")
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.subtle)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
                     }
+                    .modifier(NewNoteFolder(isPresented: $newFolder))
                     .frame(width: 250)   // as wide as the task lists
                 Group {
                     if let note = store.visibleNotes.first(where: { $0.name == selected }) {

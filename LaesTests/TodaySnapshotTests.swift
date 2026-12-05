@@ -83,3 +83,31 @@ private func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
     TodaySnapshot.remove()
     #expect(TodaySnapshot.read() == nil)
 }
+
+@Test func meetingLinksAreKeptOnlyForTheWeb() {
+    let events = [
+        CalendarEvent(id: "teams", title: "Sync", start: at(26, 10), end: at(26, 11), joinURL: URL(string: "https://teams.microsoft.com/l/1")),
+        CalendarEvent(id: "other", title: "Call", start: at(26, 12), end: at(26, 13), joinURL: URL(string: "tel:+491234")),
+    ]
+    let s = TodaySnapshot.make(tasks: [], events: events, now: at(26, 9), calendar: cal)
+    #expect(s.meetings.map(\.joinURL) == [URL(string: "https://teams.microsoft.com/l/1"), nil])
+    let link = URL(string: "https://teams.microsoft.com/l/meetup-join/19%3Ameeting_x%40thread.v2/0?context=%7B%22Tid%22%7D")!
+    #expect(DeepLink(DeepLink.join(link).url) == .join(link))
+    #expect(DeepLink(URL(string: "laes://join/javascript%3Aalert(1)")!) == nil)
+}
+
+@Test func liveActivitiesCoverTheNextTimedMeetingsNotYetOver() {
+    let meeting = { (id: String, start: Date, end: Date, allDay: Bool) in
+        TodaySnapshot.Meeting(id: id, title: id, start: start, end: end, isAllDay: allDay)
+    }
+    let meetings = [
+        meeting("later", at(26, 15), at(26, 16), false),
+        meeting("over", at(26, 8), at(26, 9), false),
+        meeting("now", at(26, 9), at(26, 10), false),
+        meeting("allday", at(26, 0), at(27, 0), true),
+        meeting("next", at(26, 11), at(26, 12), false),
+        meeting("tomorrow", at(27, 9), at(27, 10), false),
+        meeting("tomorrow2", at(27, 11), at(27, 12), false),
+    ]
+    #expect(MeetingActivity.upcoming(meetings, now: at(26, 9, 30)).map(\.id) == ["now", "next", "later", "tomorrow"])
+}

@@ -19,10 +19,16 @@ struct Note: Identifiable, Hashable, Codable, Sendable {
     var tag = ""                // OneDrive's version when last downloaded or uploaded; empty if never uploaded
     var isDirty = false         // changed here, not yet uploaded
     var id: String { name }
+    /// The folder the note's file is in, "" for the notes folder itself: "Projects" for "Projects/Plan.md".
+    var folder: String { name.lastIndex(of: "/").map { String(name[..<$0]) } ?? "" }
+    var fileName: String { name.lastIndex(of: "/").map { String(name[name.index(after: $0)...]) } ?? name }
 }
 
 /// File name of a note that has no title yet.
 let untitledNote = "Untitled"
+
+/// The OneDrive folder notes' files go in; not a folder of notes.
+let noteAttachmentsFolder = "attachments"
 
 typealias NoteMeta = [(key: String, value: String)]
 
@@ -37,7 +43,7 @@ extension Note {
         return heading.isEmpty ? nil : heading
     }
     /// Files written elsewhere may carry the title in the header, or only in their name.
-    var title: String { heading ?? meta("title") ?? String(name.dropLast(name.hasSuffix(".md") ? 3 : 0)) }
+    var title: String { heading ?? meta("title") ?? String(fileName.dropLast(fileName.hasSuffix(".md") ? 3 : 0)) }
     /// Nothing typed yet.
     var isBlank: Bool { body.trimmingCharacters(in: CharacterSet(charactersIn: "# \n")).isEmpty }
     /// "3 to-dos", "1 of 3 done", "All 3 done"; nil without to-dos.
@@ -91,6 +97,7 @@ extension Note {
 
 /// shortcut: one `key: value` per line; nested YAML in a header is dropped when the note is saved here. Use a YAML parser if notes need more.
 func splitFrontMatter(_ text: String) -> (meta: NoteMeta, body: String) {
+    guard text.hasPrefix("---") else { return ([], text) }   // no header: the whole file isn't split (lists and search ask per note)
     let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
     guard lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") else { return ([], text) }
     let meta = lines[1..<end].compactMap { line -> (key: String, value: String)? in
@@ -114,11 +121,16 @@ func joinFrontMatter(_ meta: NoteMeta, _ body: String) -> String {
     return "---\n" + lines.joined(separator: "\n") + "\n---\n\n" + body
 }
 
-/// A file name OneDrive accepts that no other note has.
-func noteFileName(for title: String, taken: [String]) -> String {
-    let clean = title.components(separatedBy: CharacterSet(charactersIn: "\"*:<>?/\\|#%~")).joined(separator: " ")
+/// A name OneDrive accepts for a file or folder: without the characters it refuses, nor dots or spaces at the ends.
+func oneDriveName(_ text: String) -> String {
+    text.components(separatedBy: CharacterSet(charactersIn: "\"*:<>?/\\|#%~")).joined(separator: " ")
         .trimmingCharacters(in: CharacterSet(charactersIn: " ."))
-    let base = clean.isEmpty ? "Note" : String(clean.prefix(80))
+}
+
+/// A file name OneDrive accepts that no other note has, in `folder` ("" for the notes folder itself).
+func noteFileName(for title: String, in folder: String = "", taken: [String]) -> String {
+    let clean = oneDriveName(title)
+    let base = (folder.isEmpty ? "" : folder + "/") + (clean.isEmpty ? "Note" : String(clean.prefix(80)))
     var name = base + ".md", n = 2
     while taken.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
         name = "\(base) \(n).md"
@@ -169,20 +181,60 @@ func fuzzyMatch(_ word: String, _ term: String) -> Double {
     return best.map { 0.6 - 0.2 * Double(max($0, 1) - 1) } ?? 0
 }
 
+/// What search reads of a note, worked out once per text instead of on every keystroke.
+private final class NoteSearchDoc {
+    let text: String
+    let counted: SearchWords              // the title twice, then the body: what BM25 scores
+    private let lines: [String]           // the body's, without the "# " title (shown anyway)
+    private var lineWords: [Int: [String]] = [:], plain: [Int: String] = [:]   // filled as snippets need them
+
+    init(_ note: Note) {
+        let title = note.title, body = note.body
+        text = note.text
+        counted = SearchWords(words(title + " " + title + " " + body))
+        lines = body.components(separatedBy: "\n").filter { !$0.hasPrefix("# ") }
+    }
+
+    /// The first line a query word matches, else the first with anything in it, as plain text.
+    func snippet(_ terms: Set<String>) -> String {
+        func matches(_ index: Int) -> Bool {
+            let found = lineWords[index] ?? words(lines[index])
+            lineWords[index] = found
+            return found.contains { word in terms.contains { fuzzyMatch(word, $0) > 0 } }
+        }
+        guard let index = lines.indices.first(where: matches) ?? lines.firstIndex(where: { !$0.isEmpty }) else { return "" }
+        if let done = plain[index] { return done }
+        let snippet = String(plainMarkdown(lines[index]).prefix(200))
+        plain[index] = snippet
+        return snippet
+    }
+}
+
+/// By note name, for the notes searched last; a note whose text changed is read again.
+@MainActor private var noteSearchDocs: [String: NoteSearchDoc] = [:]
+
+private func searchDocs(_ notes: [Note]) -> [NoteSearchDoc] {
+    var kept: [String: NoteSearchDoc] = [:]
+    let docs = notes.map { note in
+        let doc = noteSearchDocs[note.name].flatMap { $0.text == note.text ? $0 : nil } ?? NoteSearchDoc(note)
+        kept[note.name] = doc
+        return doc
+    }
+    noteSearchDocs = kept   // deleted notes drop out
+    return docs
+}
+
 /// Full-text search ranked with BM25. A query word matches words it starts and, a little lower, near-misses
 /// (see `fuzzyMatch`); the title counts double.
 /// shortcut: keyword search over notes held in memory, no embeddings; add a vector index if meaning-based search is needed.
 func searchNotes(_ notes: [Note], _ query: String, limit: Int = 10) -> [NoteHit] {
     let terms = Set(words(query))
-    let scores = searchScores(notes.map { $0.title + " " + $0.title + " " + $0.body }, terms)
-    let hits = zip(notes, scores).compactMap { note, score -> NoteHit? in
-        guard score > 0 else { return nil }
-        let lines = note.body.components(separatedBy: "\n").filter { !$0.hasPrefix("# ") }   // the title is shown anyway
-        let line = lines.first { line in words(line).contains { word in terms.contains { fuzzyMatch(word, $0) > 0 } } }
-            ?? lines.first { !$0.isEmpty } ?? ""
-        return NoteHit(note: note, score: score, snippet: String(plainMarkdown(line).prefix(200)))
-    }
-    return Array(hits.sorted { $0.score > $1.score }.prefix(limit))
+    guard !terms.isEmpty else { return [] }
+    let docs = searchDocs(notes)
+    let scores = searchScores(docs.map(\.counted), terms)
+    // Ranked first, so only the hits returned get a snippet.
+    let ranked = zip(notes.indices, scores).filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.prefix(limit)
+    return ranked.map { index, score in NoteHit(note: notes[index], score: score, snippet: docs[index].snippet(terms)) }
 }
 
 /// Tasks matching a search in their title (counted double) or note, best first.
@@ -207,30 +259,61 @@ func searchEvents(_ events: [CalendarEvent], _ query: String, now: Date) -> [Cal
     return best.values.sorted { $0.score != $1.score ? $0.score > $1.score : $0.event.start < $1.event.start }.map(\.event)
 }
 
+/// A text's words for BM25: how often each occurs, and how many there are.
+struct SearchWords {
+    let counts: [String: Int]
+    let total: Int
+
+    init(_ words: [String]) {
+        counts = words.reduce(into: [:]) { $0[$1, default: 0] += 1 }
+        total = words.count
+    }
+}
+
 /// BM25 scores of `texts` for the query words `terms`; 0 where none matches.
 private func searchScores(_ texts: [String], _ terms: Set<String>) -> [Double] {
-    guard !terms.isEmpty, !texts.isEmpty else { return texts.map { _ in 0 } }
-    let docs = texts.map(words)
-    let average = max(1, Double(docs.map(\.count).reduce(0, +)) / Double(docs.count))
+    guard !terms.isEmpty else { return texts.map { _ in 0 } }
+    // shortcut: emptied whole once it holds 20,000 texts (edits leave old ones behind); trim by use if that ever bites.
+    if textWords.count > 20_000 { textWords.removeAll() }
+    return searchScores(texts.map { text in
+        if let known = textWords[text] { return known }
+        let counted = SearchWords(words(text))
+        textWords[text] = counted
+        return counted
+    }, terms)
+}
+
+/// Each searched task's or meeting's text split into words, so typing a query doesn't split them again per letter.
+@MainActor private var textWords: [String: SearchWords] = [:]
+
+/// The same over texts already split into words.
+private func searchScores(_ docs: [SearchWords], _ terms: Set<String>) -> [Double] {
+    guard !terms.isEmpty, !docs.isEmpty else { return docs.map { _ in 0 } }
+    let average = max(1, Double(docs.map(\.total).reduce(0, +)) / Double(docs.count))
     // Each different word once, not every word of every note.
-    let vocabulary = Set(docs.joined())
+    var vocabulary = Set<String>()
+    for doc in docs { vocabulary.formUnion(doc.counts.keys) }
     let weights = Dictionary(uniqueKeysWithValues: terms.map { term in
         (term, Dictionary(uniqueKeysWithValues: vocabulary.compactMap { word in
             let weight = fuzzyMatch(word, term)
             return weight > 0 ? (word, weight) : nil
         }))
     })
-    func matches(_ word: String, _ term: String) -> Bool { weights[term]?[word] != nil }
-    let containing = Dictionary(uniqueKeysWithValues: terms.map { term in
-        (term, Double(docs.filter { $0.contains { matches($0, term) } }.count))
-    })
-    return docs.map { doc in
+    // How much of each term each text has: its matching words, each weighted by its match and counted as often as it occurs.
+    let frequencies = docs.map { doc in
+        Dictionary(uniqueKeysWithValues: terms.map { term in
+            let matching = weights[term]!
+            return (term, doc.counts.reduce(0.0) { sum, entry in sum + (matching[entry.key].map { $0 * Double(entry.value) } ?? 0) })
+        })
+    }
+    let containing = Dictionary(uniqueKeysWithValues: terms.map { term in (term, Double(frequencies.filter { $0[term]! > 0 }.count)) })
+    return zip(docs, frequencies).map { doc, frequency in
         var score = 0.0
         for term in terms {
-            let frequency = doc.reduce(0.0) { $0 + (weights[term]?[$1] ?? 0) }
+            let frequency = frequency[term]!
             guard frequency > 0 else { continue }
             let idf = log(1 + (Double(docs.count) - containing[term]! + 0.5) / (containing[term]! + 0.5))
-            score += idf * frequency * 2.2 / (frequency + 1.2 * (0.25 + 0.75 * Double(doc.count) / average))
+            score += idf * frequency * 2.2 / (frequency + 1.2 * (0.25 + 0.75 * Double(doc.total) / average))
         }
         return score
     }

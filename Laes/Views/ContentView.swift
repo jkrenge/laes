@@ -129,6 +129,7 @@ struct ContentView: View {
         .task(id: [showWelcome, store.isSignedIn]) { await remindOfAgentIfDue() }
         #if DEBUG
         .task { await switchViewsIfAsked() }
+        .task { await benchIfAsked() }
         #endif
     }
 
@@ -144,6 +145,44 @@ struct ContentView: View {
             try? await Task.sleep(for: .milliseconds(400))
             mode = .weeks
             try? await Task.sleep(for: .milliseconds(400))
+        }
+        NSApp.terminate(nil)
+    }
+
+    /// `-bench N`: a fixed mix of what people do, N rounds, then quits; with `-demoScale` for a heavy account. Each round
+    /// switches views, pages the weeks, types a search, opens a task and a note. Run under Time Profiler
+    /// (Scripts/bench.sh) to compare the main thread's work; the steps are also traced (category "perf").
+    private func benchIfAsked() async {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-bench"), index + 1 < args.count, let rounds = Int(args[index + 1]) else { return }
+        // `-benchSteps views,weeks,search`: only some of the steps, to see what each costs.
+        let steps = args.firstIndex(of: "-benchSteps").flatMap { args.indices.contains($0 + 1) ? Set(args[$0 + 1].split(separator: ",").map(String.init)) : nil }
+            ?? ["views", "weeks", "search"]
+        func pause() async { try? await Task.sleep(for: .milliseconds(300)) }
+        // Each view switch's time to the next runloop turn, after SwiftUI has laid it out: `log show --predicate
+        // 'eventMessage CONTAINS "BENCHSTEP"'` sums them by step.
+        func timed(_ label: String, _ change: () -> Void) async {
+            let start = ContinuousClock.now; change()
+            await withCheckedContinuation { c in DispatchQueue.main.async { c.resume() } }
+            Trace.log.notice("BENCHSTEP \(label, privacy: .public) \((ContinuousClock.now - start) / .microseconds(1) / 1000, privacy: .public)")
+            await pause()
+        }
+        try? await Task.sleep(for: .seconds(2))
+        for round in 0..<rounds {
+            if steps.contains("views") {
+                await timed("tasks") { mode = .tasks }
+                await timed("openTask") { store.openTask = store.visibleTasks[round % store.visibleTasks.count].id }
+                await timed("notes") { mode = .notes }
+                await timed("openNote") { store.openNote = store.visibleNotes[round % store.visibleNotes.count].name }
+                await timed("weeks") { mode = .weeks }
+            }
+            if steps.contains("weeks") {
+                for step in [1, 1, -1, -1] { store.shiftWeeks(step); await pause() }
+            }
+            if steps.contains("search") {
+                for prefix in ["b", "bu", "bud", "budg", "budget"] { search.query = prefix; await pause() }
+                (search.query, search.isShown) = ("", false); await pause()
+            }
         }
         NSApp.terminate(nil)
     }

@@ -15,33 +15,31 @@ struct WeekRow: View {
     private var hairline: CGFloat { 1 / displayScale }
 
     var body: some View {
+        let dayTasks = days.map { tasksDue(on: $0, from: store.visibleTasks, today: now) }   // once for the week's slots
+        // The to-do strip is as tall as the week's busiest day plus one free row to click in, capped at `maxRows`.
+        let todoRows = min(TodoSlot.maxRows, (dayTasks.map(\.count).max() ?? 0) + 1)
+        let bars = allDayBars(store.calendarEvents, weekStart: weekStart)   // for the strip and the column tints
         GeometryReader { geo in
             let colW = (geo.size.width - Self.gutter) / 7
             VStack(spacing: 0) {
                 header(colW).frame(height: 30)
                 Divider()
-                todoRow(colW).frame(height: CGFloat(todoRows) * (Metrics.taskRow + 1) + 8)
+                todoRow(colW, dayTasks).frame(height: CGFloat(todoRows) * (Metrics.taskRow + 1) + 8)
                 Divider()
-                allDayStrip(colW).frame(height: 2 * Self.laneHeight + 4)
+                allDayStrip(colW, bars).frame(height: 2 * Self.laneHeight + 4)
                 Divider()
                 timeGrid(colW)
             }
-            .background(alignment: .topLeading) { columnBackground(colW) }
+            .background(alignment: .topLeading) { columnBackground(colW, bars) }
         }
-    }
-
-    /// The to-do strip is as tall as the week's busiest day plus one free row to click in, capped at `maxRows`.
-    private var todoRows: Int {
-        let busiest = days.map { tasksDue(on: $0, from: store.visibleTasks, today: now).count }.max() ?? 0
-        return min(TodoSlot.maxRows, busiest + 1)
     }
 
     // MARK: Sections
 
-    private func columnBackground(_ colW: CGFloat) -> some View {
+    private func columnBackground(_ colW: CGFloat, _ bars: [AllDayBar]) -> some View {
         // All-day events tint their whole day column. Ones drawn without a fill (free) or struck
         // through (cancelled, declined) don't, matching how their bar looks.
-        let tints = allDayBars(store.calendarEvents, weekStart: weekStart).filter {
+        let tints = bars.filter {
             $0.event.showAs != .free && !$0.event.isCancelled && $0.event.response != .declined && !$0.event.isRedacted
         }
         return HStack(spacing: 0) {
@@ -63,7 +61,8 @@ struct WeekRow: View {
     private func header(_ colW: CGFloat) -> some View {
         HStack(spacing: 0) {
             Color.clear.frame(width: Self.gutter)
-            ForEach(days, id: \.self) { day in
+            // By position, here and in the to-do row: paging the weeks updates the days instead of making new ones.
+            ForEach(Array(days.enumerated()), id: \.offset) { _, day in
                 let isToday = cal.isDate(day, inSameDayAs: now)
                 HStack(spacing: 5) {
                     Text(day.formatted(.dateTime.weekday(.abbreviated)))
@@ -85,8 +84,7 @@ struct WeekRow: View {
         }
     }
 
-    private func allDayStrip(_ colW: CGFloat) -> some View {
-        let bars = allDayBars(store.calendarEvents, weekStart: weekStart)
+    private func allDayStrip(_ colW: CGFloat, _ bars: [AllDayBar]) -> some View {
         let overflow = (bars.map(\.lane).max() ?? 0) >= 2
         let visibleLanes = overflow ? 1 : 2
         return ZStack(alignment: .topLeading) {
@@ -151,7 +149,7 @@ struct WeekRow: View {
         .clipped()
     }
 
-    private func todoRow(_ colW: CGFloat) -> some View {
+    private func todoRow(_ colW: CGFloat, _ dayTasks: [[TodoTask]]) -> some View {
         HStack(spacing: 0) {
             Image(systemName: "checklist")
                 .font(.system(size: 11))
@@ -161,8 +159,8 @@ struct WeekRow: View {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .help("Tasks due")
                 .accessibilityLabel("Tasks")
-            ForEach(days, id: \.self) { day in
-                TodoSlot(day: day, now: now).frame(width: colW)
+            ForEach(Array(days.enumerated()), id: \.offset) { index, day in
+                TodoSlot(day: day, now: now, tasks: dayTasks[index]).frame(width: colW)
             }
         }
     }
@@ -175,6 +173,7 @@ struct TodoSlot: View {
     @Environment(AppStore.self) private var store
     let day: Date
     let now: Date
+    let tasks: [TodoTask]   // tasksDue(on: day, …), worked out by the week for all its days
     @State private var isTargeted = false
     @State private var draft: String?   // non-nil while typing a new task
     @FocusState private var draftFocused: Bool
@@ -182,13 +181,13 @@ struct TodoSlot: View {
     static let maxRows = 4
 
     var body: some View {
-        let tasks = tasksDue(on: day, from: store.visibleTasks, today: now)
         let isFull = tasks.count >= Self.maxRows
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 1) {
+                LazyVStack(alignment: .leading, spacing: 1) {   // a busy day builds only the rows in view
+                    let today = Calendar.laes.startOfDay(for: now)
                     ForEach(tasks) { task in
-                        TaskRow(task: task, isOverdue: task.due! < Calendar.laes.startOfDay(for: now))
+                        TaskRow(task: task, isOverdue: task.due! < today)
                     }
                     if draft != nil { draftField } else if isFull { addButton }
                 }
@@ -204,6 +203,7 @@ struct TodoSlot: View {
             return !ids.isEmpty
         } isTargeted: { isTargeted = $0 }
         .accessibilityAction(named: "Add task") { draft = "" }
+        .onChange(of: day) { draft = nil }   // the slot stays when the weeks page; a half-typed task doesn't move days
     }
 
     private var draftField: some View {
@@ -247,7 +247,6 @@ struct TodoSlot: View {
 }
 
 struct TaskRow: View {
-    @Environment(AppStore.self) private var store
     let task: TodoTask
     let isOverdue: Bool
     @State private var showDetails = false
@@ -320,6 +319,7 @@ struct TaskDetails: View {
     @FocusState private var titleFocused: Bool
     #if os(macOS)
     @State private var notesEditor = MarkdownEditorModel()
+    @State private var doneSize = CGSize.zero   // the note's Done button, which its text wraps around
     #endif
 
     /// The task as it is now: edits made here land in the store, not in `task`.
@@ -433,20 +433,7 @@ struct TaskDetails: View {
                     .padding(.leading, controlInset)
                 }
             }
-            if editingNotes {   // Done sits on the line above the note, out of the text's way
-                HStack(spacing: 8) {
-                    VStack { Divider() }
-                    #if os(macOS)
-                    if commandHeld { Keycap("⌘S").fixedSize() }
-                    #endif
-                    Button("Done", action: finishNotes)
-                        .keyboardShortcut("s", modifiers: .command)
-                        .controlSize(.small)
-                        .help("Done editing (⌘S)")
-                }
-            } else {
-                Divider()
-            }
+            Divider()
             if current.notesReadOnly {
                 ScrollView { Text(current.notes).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(maxHeight: 90)
@@ -463,9 +450,22 @@ struct TaskDetails: View {
                                    return images.isEmpty ? nil : images.map { NoteAttachment.markdown(label: $0.name, path: TaskFile.notePath($0.name), isImage: true) }
                                        .joined(separator: "\n")
                                },
-                               loadAttachment: { await store.taskImage($0, in: current) })
+                               loadAttachment: { await store.taskImage($0, in: current) },
+                               clearance: editingNotes ? NSSize(width: doneSize.width + 8, height: doneSize.height + 2) : .zero)
                     // As tall as its text: in the panel, the details scroll; in a popover, the note scrolls past 420 pt.
                     .frame(height: min(max(notesEditor.contentHeight, 22), close == nil ? 420 : .infinity))
+                    .overlay(alignment: .topTrailing) {   // Done floats at the note's top right; the text wraps around it
+                        if editingNotes {
+                            HStack(spacing: 8) {
+                                if commandHeld { Keycap("⌘S").fixedSize() }
+                                Button("Done", action: finishNotes)
+                                    .keyboardShortcut("s", modifiers: .command)
+                                    .controlSize(.small)
+                                    .help("Done editing (⌘S)")
+                            }
+                            .onGeometryChange(for: CGSize.self) { $0.size } action: { doneSize = $0 }
+                        }
+                    }
                     .overlay(alignment: .topLeading) {
                         if !editingNotes, (editedNotes ?? current.notes).isEmpty {
                             Text("Add note").foregroundStyle(Color.subtle).allowsHitTesting(false)
@@ -494,6 +494,9 @@ struct TaskDetails: View {
                                 .scrollContentBackground(.hidden)
                                 .scrollIndicators(.never)
                                 .padding(.horizontal, -5)   // TextEditor insets its text; align it with the labels
+                                .toolbar {
+                                    ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done", action: finishNotes).bold() }
+                                }
                         }
                         .overlay(alignment: .topLeading) {
                             if (editedNotes ?? current.notes).isEmpty {
@@ -651,8 +654,14 @@ struct StepRow: View {
             TextField("Step", text: $title, axis: .vertical).lineLimit(1...6)
                 .textFieldStyle(.plain)
                 .padding(.leading, controlInset)
-                .strikethrough(step.isChecked)
-                .foregroundStyle(step.isChecked ? Color.subtle : Color.primary)
+                // A field draws no strikethrough: a ticked step shows struck-through text over it until edited.
+                .foregroundStyle(step.isChecked ? (focused ? Color.subtle : .clear) : Color.primary)
+                .overlay(alignment: .topLeading) {
+                    if step.isChecked, !focused {
+                        Text(title).strikethrough().foregroundStyle(Color.subtle).lineLimit(1...6)
+                            .padding(.leading, controlInset).allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
                 .focused($focused)
                 .onSubmit(commit)
                 .onChange(of: focused) { _, isFocused in if !isFocused { commit() } }

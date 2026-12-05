@@ -13,6 +13,8 @@ struct SharedSettings: Equatable {
     var showPrivate: Bool
     var privateCategories: Set<String>
     var privateListIDs: Set<String>
+    /// Nil when the note has no entry: one written by a build from before folders could be private, which keeps this device's.
+    var privateNoteFolders: Set<String>?
     var listOrder: [String]
     var firstWeekday: Int
     var firstHour: Int
@@ -23,6 +25,11 @@ struct SharedSettings: Equatable {
         value?.components(separatedBy: ", ").filter { !$0.isEmpty } ?? []
     }
 
+    /// Folder names may hold commas, but not "|", which OneDrive refuses in names.
+    private static func folders(_ value: String) -> Set<String> {
+        Set(value.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+    }
+
     /// Nil when the note isn't a settings note Laes can read.
     init?(_ note: Note) {
         guard note.meta("laes") == "settings",
@@ -31,13 +38,15 @@ struct SharedSettings: Equatable {
               let firstHour = note.meta("first_hour").flatMap(Int.init),
               let lastHour = note.meta("last_hour").flatMap(Int.init), 0 <= firstHour, firstHour < lastHour, lastHour <= 24 else { return nil }
         self.init(showPrivate: showPrivate, privateCategories: Set(Self.list(note.meta("private_categories"))),
-                  privateListIDs: Set(Self.list(note.meta("private_lists"))), listOrder: Self.list(note.meta("list_order")),
+                  privateListIDs: Set(Self.list(note.meta("private_lists"))),
+                  privateNoteFolders: note.meta("private_folders").map(Self.folders), listOrder: Self.list(note.meta("list_order")),
                   firstWeekday: firstWeekday, firstHour: firstHour, lastHour: lastHour)
     }
 
-    init(showPrivate: Bool, privateCategories: Set<String>, privateListIDs: Set<String>, listOrder: [String],
-         firstWeekday: Int, firstHour: Int, lastHour: Int) {
+    init(showPrivate: Bool, privateCategories: Set<String>, privateListIDs: Set<String>, privateNoteFolders: Set<String>? = [],
+         listOrder: [String], firstWeekday: Int, firstHour: Int, lastHour: Int) {
         (self.showPrivate, self.privateCategories, self.privateListIDs, self.listOrder) = (showPrivate, privateCategories, privateListIDs, listOrder)
+        self.privateNoteFolders = privateNoteFolders
         (self.firstWeekday, self.firstHour, self.lastHour) = (firstWeekday, firstHour, lastHour)
     }
 
@@ -48,6 +57,7 @@ struct SharedSettings: Equatable {
             ("show_private", String(showPrivate)),
             ("private_categories", privateCategories.sorted().joined(separator: ", ")),
             ("private_lists", privateListIDs.sorted().joined(separator: ", ")),
+            ("private_folders", (privateNoteFolders ?? []).sorted().joined(separator: " | ")),
             ("list_order", listOrder.joined(separator: ", ")),
             ("first_weekday", String(firstWeekday)),
             ("first_hour", String(firstHour)),
@@ -63,6 +73,7 @@ struct SharedSettings: Equatable {
             - Private meetings are \(showPrivate ? "shown" : "hidden")
             - Private calendar categories: \(privateCategories.sorted().joined(separator: ", ").nonEmpty ?? "none")
             - Private lists: \(names(privateListIDs.sorted()))
+            - Private note folders: \((privateNoteFolders ?? []).sorted().joined(separator: ", ").nonEmpty ?? "none")
             - List order: \(names(listOrder))
             - Weeks start on \(Calendar.current.weekdaySymbols[firstWeekday - 1])
             - Hours shown: \(firstHour):00 to \(lastHour):00

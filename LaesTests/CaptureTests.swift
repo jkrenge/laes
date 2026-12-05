@@ -20,6 +20,9 @@ private func read(_ text: String) -> Capture { Capture(text, lists: lists, now: 
     #expect(read("Pay rent on 1 Nov").day == day(1, 11, 2027))   // gone this year: next year's
     #expect(read("Pay rent 5 jan 2028").day == day(5, 1, 2028))
     #expect(read("Pay rent").day == nil)
+    #expect(read("Pay rent 12/24").day == day(24, 12))
+    let call = read("Call my Dad on Dec 24 at 3pm")
+    #expect(call.day == day(24, 12) && call.time == 15 * 60 && call.title == "Call my Dad")
 }
 
 @Test func captureReadsTimesAndLengths() {
@@ -75,6 +78,8 @@ private func read(_ text: String) -> Capture { Capture(text, lists: lists, now: 
     #expect(b.listID == "fin" && b.title == "Ask Finance about the budget")
     #expect(read("Check flagged emails").listID == "inbox")   // never Flagged Emails
     #expect(read("Meeting with Finance at 3pm").listID == nil)
+    let crm = Capture("call dad on dec 24 in CRM list with yearly repeat", lists: lists + [TaskList(id: "crm", name: "👥 CRM")], now: now, calendar: cal)
+    #expect(crm.listID == "crm" && crm.repeats == RepeatRule(unit: .yearly) && crm.day == day(24, 12))
 }
 
 @Test func captureTidiesTheTitle() {
@@ -84,3 +89,13 @@ private func read(_ text: String) -> Capture { Capture(text, lists: lists, now: 
     #expect(read("  tomorrow  ").title == "tomorrow")   // nothing left: the words as typed
     #expect(read("Read today's paper").title == "Read today's paper")
 }
+
+#if canImport(FoundationModels)
+@available(macOS 26.0, iOS 26.0, *)
+@Test func modelPicksAListWithAnIcon() {
+    let crmLists = lists + [TaskList(id: "crm", name: "👥 CRM")]
+    let made = GeneratedCapture(kind: "task", title: "Call dad", list: "CRM", date: nil, time: nil, repeats: "yearly", minutes: nil, body: nil)
+    let refined = Capture("call dad", lists: crmLists, now: now, calendar: cal).refined(by: made, lists: crmLists, now: now, calendar: cal)
+    #expect(refined.listID == "crm" && refined.title == "Call dad" && refined.repeats == RepeatRule(unit: .yearly))
+}
+#endif

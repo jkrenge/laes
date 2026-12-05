@@ -1,5 +1,26 @@
-#if os(macOS)
 import SwiftUI
+
+/// An answer or briefing as it is written: Markdown, each item it mentions a link in the brand colour that opens it.
+struct AskAnswer: View {
+    let ask: AskModel
+    let open: (SearchResults.Hit) -> Void
+
+    var body: some View {
+        var text = renderMarkdown(ask.markdown)
+        for run in text.runs where run.link != nil { text[run.range].foregroundColor = Color.brandText }
+        return Text(text)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .environment(\.openURL, OpenURLAction { url in
+                guard url.scheme == "laes-ask", let number = Int(url.absoluteString.dropFirst("laes-ask:".count)),
+                      ask.items.indices.contains(number - 1) else { return .systemAction }
+                open(ask.items[number - 1].hit)
+                return .handled
+            })
+    }
+}
+
+#if os(macOS)
 
 /// The search panel's first row while something is typed: Tab, or a click, asks it.
 struct AskRow: View {
@@ -22,26 +43,6 @@ struct AskRow: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Ask lães: \(query)")
         .accessibilityHint("Answers from your tasks, notes and meetings. Shortcut: Tab.")
-    }
-}
-
-/// An answer or briefing as it is written: Markdown, each item it mentions a link in the brand colour that opens it.
-struct AskAnswer: View {
-    let ask: AskModel
-    let open: (SearchResults.Hit) -> Void
-
-    var body: some View {
-        var text = renderMarkdown(ask.markdown)
-        for run in text.runs where run.link != nil { text[run.range].foregroundColor = Color.brandText }
-        return Text(text)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            .environment(\.openURL, OpenURLAction { url in
-                guard url.scheme == "laes-ask", let number = Int(url.absoluteString.dropFirst("laes-ask:".count)),
-                      ask.items.indices.contains(number - 1) else { return .systemAction }
-                open(ask.items[number - 1].hit)
-                return .handled
-            })
     }
 }
 

@@ -113,6 +113,11 @@ struct TaskList: Identifiable, Hashable, Codable, Sendable {
     /// Microsoft's two built-in lists, which can't be renamed or deleted.
     var isBuiltIn: Bool { isDefault || isFlagged }
     var icon: String { isFlagged ? "flag" : "tray" }
+    /// The name without the emoji To Do shows as its icon: "CRM" for "👥 CRM", as people type it.
+    var plainName: String {
+        let plain = name.drop { !$0.isLetter && !$0.isNumber }.trimmingCharacters(in: .whitespaces)
+        return plain.isEmpty ? name : plain
+    }
 
     // Decoded by hand so a copy saved before `isFlagged` existed still loads.
     init(id: String, name: String, isDefault: Bool = false, isFlagged: Bool = false) {

@@ -28,6 +28,8 @@ final class AppStore {
     var taskFiles: [String: [TaskFile]] = [:]
     var uploading: [String: [String]] = [:]
     @ObservationIgnored var sendingNoteFiles = false
+    /// The notes list as last worked out, reused while the notes and query stay the same (see `noteRows`).
+    @ObservationIgnored var noteRowsCache: (query: String, notes: [Note], rows: [NoteHit])?
     var profile: Profile?
     var isOffline = false
     /// Task edits not yet sent to Microsoft, oldest first.
@@ -57,6 +59,12 @@ final class AppStore {
             UserDefaults.standard.set(privateListIDs.sorted(), forKey: "privateListIDs")
             shareSettings()
             todayChanged()
+        }
+    }
+    var privateNoteFolders = Set(UserDefaults.standard.stringArray(forKey: "privateNoteFolders") ?? []) {
+        didSet {
+            UserDefaults.standard.set(privateNoteFolders.sorted(), forKey: "privateNoteFolders")
+            shareSettings()
         }
     }
 
@@ -144,6 +152,10 @@ final class AppStore {
 
     // Notes: Markdown files in OneDrive. On by default; Settings can switch them off.
     var notes: [Note] = []
+    /// Folders in the notes folder, empty ones too, as OneDrive last listed them or as made here since.
+    var noteFolders: [String] = UserDefaults.standard.stringArray(forKey: "noteFolders") ?? [] {
+        didSet { UserDefaults.standard.set(noteFolders, forKey: "noteFolders") }
+    }
     var notesEnabled = UserDefaults.standard.object(forKey: "notesEnabled") as? Bool ?? true {
         didSet { UserDefaults.standard.set(notesEnabled, forKey: "notesEnabled") }
     }
@@ -247,7 +259,7 @@ final class AppStore {
             try await auth.signIn()
             isSignedIn = true
             Aptabase.shared.trackEvent("signed_in")
-            (events, tasks, taskLists, checklists, categoryColors, notes) = ([], [], [], [:], [:], [])   // drop the sample data
+            (events, tasks, taskLists, checklists, categoryColors, notes, noteFolders) = ([], [], [], [:], [:], [], [])   // drop the sample data
             (completedTasks, completedSince) = ([], nil)
             (farEvents, farEventsLoaded) = ([], nil)
             await refresh()
@@ -266,7 +278,7 @@ final class AppStore {
         Self.removeAttachmentCaches()
         (completedTasks, completedSince) = ([], nil)
         (farEvents, farEventsLoaded) = ([], nil)
-        notes = []
+        (notes, noteFolders) = ([], [])
         #if os(macOS)
         agentActivity = []
         #endif
@@ -498,12 +510,14 @@ final class AppStore {
         }
     }
 
-    /// Without the notes of private meetings while the private group is hidden. A note knows its meeting's
-    /// categories from its header; one linked before that was recorded is matched to the loaded meeting instead.
+    /// Without the notes of private meetings and private folders while the private group is hidden. A note knows its
+    /// meeting's categories from its header; one linked before that was recorded is matched to the loaded meeting instead.
     var visibleNotes: [Note] {
         if showPrivate { return notes }
         return notes.filter { note in
-            if note.isSettings { return false }   // it names the private lists and categories
+            if note.isSettings { return false }   // it names the private lists, categories and folders
+            // shortcut: by name, so a folder renamed outside lães leaves the private group; keep OneDrive's item ids if that bites.
+            if privateNoteFolders.contains(note.folder) { return false }
             let categories = note.meta("event_categories") != nil ? note.eventCategories
                 : (events + farEvents).first { $0.id == note.eventID }?.categories ?? []
             return !hasCategory(categories, in: privateCategories)
@@ -515,11 +529,11 @@ final class AppStore {
     /// A new note, its title as the first heading; one for a meeting is linked to it and named after its day.
     /// Without a title it starts as "# ", ready to be typed, and gets its file name on the first save.
     @discardableResult
-    func addNote(title: String = "", body: String = "", event: CalendarEvent? = nil) -> Note {
+    func addNote(title: String = "", body: String = "", event: CalendarEvent? = nil, in folder: String = "") -> Note {
         notes.removeAll { $0.isBlank && $0.tag.isEmpty }   // notes started earlier and left empty; the list hides them
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let day = event.map { $0.start.formatted(.iso8601.year().month().day()) + " " } ?? ""
-        let name = noteFileName(for: title.isEmpty ? untitledNote : day + title, taken: notes.map(\.name))
+        let name = noteFileName(for: title.isEmpty ? untitledNote : day + title, in: folder, taken: notes.map(\.name))
         var note = Note(name: name, text: body.hasPrefix("# ") ? body : title.isEmpty ? "# " + body : "# \(title)\n\n\(body)")
         note.link(to: event)
         keep(note)
@@ -534,12 +548,57 @@ final class AppStore {
               let old = notes.first(where: { $0.name == note.name }), old.text != note.text else { return note.name }
         var note = note
         // shortcut: only before the first upload, since OneDrive would need a rename after it; a second save racing that upload can leave an "Untitled" copy behind.
-        if note.tag.isEmpty, note.name.hasPrefix(untitledNote), let heading = note.heading {
+        if note.tag.isEmpty, note.fileName.hasPrefix(untitledNote), let heading = note.heading {
             notes.removeAll { $0.name == old.name }
-            note.name = noteFileName(for: heading, taken: notes.map(\.name))
+            note.name = noteFileName(for: heading, in: note.folder, taken: notes.map(\.name))
         }
         keep(note)
         return note.name
+    }
+
+    /// Every folder, those only notes name included, A to Z.
+    var allNoteFolders: [String] {
+        Set(noteFolders + notes.map(\.folder)).filter { !$0.isEmpty }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// The folders the notes list shows: not the private ones while the private group is hidden.
+    var visibleNoteFolders: [String] {
+        showPrivate ? allNoteFolders : allNoteFolders.filter { !privateNoteFolders.contains($0) }
+    }
+
+    /// A new folder for notes, made in OneDrive at once; nil if the name has nothing OneDrive accepts.
+    @discardableResult
+    func addNoteFolder(_ name: String) async -> String? {
+        let name = oneDriveName(name)
+        guard !name.isEmpty, name.caseInsensitiveCompare(noteAttachmentsFolder) != .orderedSame else { return nil }
+        if let have = allNoteFolders.first(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) { return have }
+        noteFolders.append(name)
+        if isSignedIn {
+            do { try await GraphClient(auth: auth).createNoteFolder(name) } catch {
+                errorMessage = "The folder couldn't be made in OneDrive: \(error.localizedDescription)"   // a note saved into it makes it
+            }
+        }
+        return name
+    }
+
+    /// Moves the note's file to `folder` ("" for the notes folder itself); returns its new name.
+    /// shortcut: a copy under the new name, then the old file deleted; OneDrive's version history stays with the old one.
+    @discardableResult
+    func moveNote(_ note: Note, to folder: String) -> String {
+        guard note.folder != folder, !note.isSettings, let old = notes.first(where: { $0.name == note.name }) else { return note.name }
+        notes.removeAll { $0.name == old.name }
+        var moved = old
+        moved.name = noteFileName(for: String(old.fileName.dropLast(old.fileName.hasSuffix(".md") ? 3 : 0)), in: folder, taken: notes.map(\.name))
+        moved.tag = ""
+        keep(moved)
+        if isSignedIn, !old.tag.isEmpty {
+            Task {
+                await sendNotes()   // the new file first, so a failed upload can't lose the note
+                guard !(notes.first { $0.name == moved.name }?.isDirty ?? true) else { return }
+                try? await GraphClient(auth: auth).deleteNote(name: old.name)
+            }
+        }
+        return moved.name
     }
 
     /// Kept here at once and marked unsent; uploading follows, now or when back online. The last writer wins.
@@ -605,7 +664,9 @@ final class AppStore {
         do {
             let graph = GraphClient(auth: auth)
             var fresh: [Note] = []
-            for file in try await graph.noteFiles() {
+            let listed = try await graph.noteFiles()
+            noteFolders = listed.folders
+            for file in listed.files {
                 if let have = notes.first(where: { $0.name == file.name && $0.tag == file.tag }) {
                     fresh.append(have)
                 } else {
@@ -630,7 +691,7 @@ final class AppStore {
     @ObservationIgnored private var adoptingSettings = false
 
     var sharedSettings: SharedSettings {
-        SharedSettings(showPrivate: showPrivate, privateCategories: privateCategories, privateListIDs: privateListIDs,
+        SharedSettings(showPrivate: showPrivate, privateCategories: privateCategories, privateListIDs: privateListIDs, privateNoteFolders: privateNoteFolders,
                        listOrder: listOrder, firstWeekday: firstWeekday, firstHour: firstHour, lastHour: lastHour)
     }
 
@@ -650,6 +711,7 @@ final class AppStore {
         adoptingSettings = true
         defer { adoptingSettings = false }
         (showPrivate, privateCategories, privateListIDs) = (shared.showPrivate, shared.privateCategories, shared.privateListIDs)
+        if let folders = shared.privateNoteFolders, folders != privateNoteFolders { privateNoteFolders = folders }
         (firstHour, lastHour) = (shared.firstHour, shared.lastHour)
         if firstWeekday != shared.firstWeekday { firstWeekday = shared.firstWeekday }   // only then: it moves the calendar to today
         if listOrder != shared.listOrder {
@@ -702,15 +764,18 @@ final class AppStore {
         #endif
     }
 
-    /// What the widgets show, from the visible collections: with the private group hidden it stays off the Home
-    /// Screen too. Signed out (sample data) there is no file, and the widgets ask to sign in.
+    /// What the widgets and the meetings' Live Activities show, from the visible collections: with the private group
+    /// hidden it stays off the Home Screen and Lock Screen too. Signed out (sample data) there is no file, and the widgets ask to sign in.
     func writeToday() {
         #if os(iOS)
         if isSignedIn {
             let events = showPrivate ? todayEvents : todayEvents.filter { !hasCategory($0.categories, in: privateCategories) }
-            TodaySnapshot.make(tasks: visibleTasks, events: events, now: .now, calendar: .laes).write()
+            let snapshot = TodaySnapshot.make(tasks: visibleTasks, events: events, now: .now, calendar: .laes)
+            snapshot.write()
+            Task { await MeetingActivity.sync(snapshot.meetings) }
         } else {
             TodaySnapshot.remove()
+            Task { await MeetingActivity.sync([]) }
         }
         WidgetCenter.shared.reloadAllTimelines()
         #endif
@@ -1044,7 +1109,27 @@ final class AppStore {
         if notes.isEmpty, let meeting = events.first(where: { !$0.isAllDay }) {
             var note = Note(name: "Sample.md", text: "# \(meeting.title)\n\n## Agenda\n- [x] Review last week\n- [ ] **Decide** the next steps\n\n## Follow-up\nNotes are plain Markdown files, with `code` too.\n\n```\nlaes --help\n```")
             note.link(to: meeting)
-            notes = [note]
+            notes = [note, Note(name: "Projects/Launch plan.md", text: "# Launch plan\n\nNotes can sit in folders, which are folders in OneDrive too.")]
         }
+        #if DEBUG
+        scaleSample()
+        #endif
     }
+
+    #if DEBUG
+    /// `-demoScale N`: N times the sample meetings (each copy a little later), 10·N times the tasks and 20·N notes,
+    /// for a heavy account in benchmarks.
+    private func scaleSample() {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-demoScale"), index + 1 < args.count, let n = Int(args[index + 1]), n > 1 else { return }
+        let baseEvents = events, baseTasks = tasks, baseNotes = notes
+        events = (0..<n).flatMap { k in baseEvents.map { var e = $0; e.id += "-\(k)"; e.start += Double(k * 37 * 60); e.end += Double(k * 37 * 60); return e } }
+        tasks = (0..<(10 * n)).flatMap { k in baseTasks.map { var t = $0; t.id += "-\(k)"; t.title += " \(k)"; t.due = t.due.map { $0 + Double(k % 9 - 4) * 86400 }; return t } }
+        guard !notes.contains(where: { $0.name == "Projects/Note 0.md" }) else { return }   // paging the weeks reloads the sample: notes once
+        let body = (1...12).map { "## Section \($0)\n- [ ] Follow up with the team on item \($0)\n- Discuss **budget** and `timeline`\n\nSome longer paragraph text about the project, decisions and next steps." }.joined(separator: "\n\n")
+        // `-demoNotes N`: that many notes instead.
+        let count = args.firstIndex(of: "-demoNotes").flatMap { args.indices.contains($0 + 1) ? Int(args[$0 + 1]) : nil } ?? 20 * n
+        notes = baseNotes + (0..<count).map { k in Note(name: (k % 3 == 0 ? "Projects/" : "") + "Note \(k).md", text: "# Note \(k)\n\n" + body) }
+    }
+    #endif
 }

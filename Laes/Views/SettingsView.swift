@@ -272,7 +272,7 @@ struct SettingsView: View {
 
     @ViewBuilder private var privateGroup: some View {
         Section {
-            note("The private group is what you'd rather not have on screen, say when you share your screen or show someone your calendar: meetings in the calendar categories and tasks on the lists you pick below. The eye button hides or shows the whole group at once. Hidden meetings stay on the calendar as plain blocks, so you still see the time is taken; hidden tasks and notes disappear. Nothing changes in Microsoft 365.")
+            note("The private group is what you'd rather not have on screen, say when you share your screen or show someone your calendar: meetings in the calendar categories, tasks on the lists and notes in the folders you pick below. The eye button hides or shows the whole group at once. Hidden meetings stay on the calendar as plain blocks, so you still see the time is taken; hidden tasks and notes disappear. Nothing changes in Microsoft 365.")
         }
         Section("Calendar categories") {
             ForEach(categories, id: \.self) { name in
@@ -282,6 +282,13 @@ struct SettingsView: View {
         Section("Task lists") {
             ForEach(store.taskLists) { list in
                 Toggle(list.name, isOn: binding(\.privateListIDs, list.id))
+            }
+        }
+        if !store.allNoteFolders.isEmpty {
+            Section("Note folders") {
+                ForEach(store.allNoteFolders, id: \.self) { folder in
+                    Toggle(folder, isOn: binding(\.privateNoteFolders, folder))
+                }
             }
         }
     }

@@ -6,9 +6,18 @@ enum PlannedFilter: String, CaseIterable {
 
     /// `due` is a local midnight. "This Week" runs from today to the end of the current week; "Later" is after that.
     func contains(_ due: Date, today: Date, calendar: Calendar = .laes) -> Bool {
+        matcher(today: today, calendar: calendar)(due)
+    }
+
+    /// `contains` with the day bounds worked out once, for filtering many tasks.
+    func matcher(today: Date, calendar: Calendar = .laes) -> (Date) -> Bool {
         let start = calendar.startOfDay(for: today)
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: start)!
         let weekEnd = calendar.date(byAdding: .day, value: 7, to: calendar.weekStart(for: today))!
+        return { due in self.matches(due, start: start, tomorrow: tomorrow, weekEnd: weekEnd) }
+    }
+
+    private func matches(_ due: Date, start: Date, tomorrow: Date, weekEnd: Date) -> Bool {
         switch self {
         case .all: return true
         case .dueNow: return due <= start
@@ -92,9 +101,12 @@ extension AppStore {
             }
             return ((added.firstIndex(of: task.id) ?? -1) + 1, first, sort == .title ? task.title.lowercased() : "", task.due ?? .distantFuture, task.title)
         }
+        let inRange = planned.matcher(today: now)
         return tasks(in: source)
-            .filter { source != .planned || planned.contains($0.due!, today: now) }
-            .sorted { key($0) < key($1) }
+            .filter { source != .planned || inRange($0.due!) }
+            .map { (key($0), $0) }   // each key worked out once, not per comparison
+            .sorted { $0.0 < $1.0 }
+            .map(\.1)
     }
 
 }
@@ -132,7 +144,7 @@ enum QuickDue: CaseIterable {
     }
 }
 
-/// Words in a new task's title that set its due day or star it, as in "Call mom tomorrow".
+/// Words in a new task's title that set its due day or star it, as in "Call mom tomorrow" or "Pay rent Dec 24".
 /// The add bar underlines them, and they are left out of the title.
 struct QuickAdd {
     var title: String
@@ -142,23 +154,35 @@ struct QuickAdd {
     var isImportant: Bool { starWord != nil }
 
     private static let weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]   // Calendar's order
+    private static let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    private static let month = #"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"#
     // Whole words only: "today's" and "Mondays" are just words.
     private static let dueRegex = try! NSRegularExpression(
         pattern: #"(?<!\S)(?:(?:on|by|due)\s+)?(today|tomorrow|next week|next month|\#(weekdays.joined(separator: "|")))(?=$|\s|[.,;:!?])"#,
         options: .caseInsensitive)
+    /// A date: "2026-12-24" (groups 1-3), "Dec 24th, 2027" (4-6), "24 Dec" (7-9), "12/24/26" (10-12), "24.12." (13-15).
+    private static let dateRegex = try! NSRegularExpression(
+        pattern: #"(?<!\S)(?:(?:on|by|due)\s+)?(?:(\d{4})-(\d{1,2})-(\d{1,2})|\#(month)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?|(\d{1,2})(?:st|nd|rd|th)?\.?\s+\#(month)(?:,?\s+(\d{4}))?|(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?|(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})?)(?=$|\s|[.,;:!?])"#,
+        options: .caseInsensitive)
     private static let starRegex = try! NSRegularExpression(
         pattern: #"(?<!\S)(star|priority)(?=$|\s|[.,;:!?])"#, options: .caseInsensitive)
+    /// Whether "3/4" is March 4th, as the user's own dates are written.
+    static let monthFirst = (DateFormatter.dateFormat(fromTemplate: "Md", options: 0, locale: .current) ?? "M/d").hasPrefix("M")
 
     /// `ignoring`: matched words (lowercased) the user dismissed, so they stay part of the title.
-    init(_ text: String, now: Date, ignoring: Set<String> = [], calendar: Calendar = .laes) {
-        func first(_ regex: NSRegularExpression) -> (all: Range<String.Index>, word: String)? {
-            regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).lazy
-                .compactMap { match in Range(match.range, in: text).flatMap { all in Range(match.range(at: 1), in: text).map { (all, text[$0].lowercased()) } } }
-                .first { !ignoring.contains(text[$0.all].lowercased()) }
+    init(_ text: String, now: Date, ignoring: Set<String> = [], calendar: Calendar = .laes, monthFirst: Bool = QuickAdd.monthFirst) {
+        func matches(_ regex: NSRegularExpression) -> [(all: Range<String.Index>, match: NSTextCheckingResult)] {
+            regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
+                .compactMap { match in Range(match.range, in: text).map { ($0, match) } }
+                .filter { !ignoring.contains(text[$0.all].lowercased()) }
         }
         let today = calendar.startOfDay(for: now)
-        if let (range, word) = first(Self.dueRegex) {
-            dueWords = range
+        if let (range, day) = matches(Self.dateRegex).lazy.compactMap({ found in
+            Self.day(found.match, in: text, today: today, calendar: calendar, monthFirst: monthFirst).map { (found.all, $0) }
+        }).first {
+            (dueWords, due) = (range, day)
+        } else if let found = matches(Self.dueRegex).first, let word = Range(found.match.range(at: 1), in: text).map({ text[$0].lowercased() }) {
+            dueWords = found.all
             due = switch word {
             case "today": today
             case "tomorrow": QuickDue.tomorrow.day(from: now, calendar: calendar)
@@ -167,10 +191,30 @@ struct QuickAdd {
             default: calendar.nextDate(after: today, matching: DateComponents(weekday: Self.weekdays.firstIndex(of: word)! + 1), matchingPolicy: .nextTime)
             }
         }
-        starWord = first(Self.starRegex)?.all
+        starWord = matches(Self.starRegex).first?.all
         var rest = text
         for range in [dueWords, starWord].compactMap({ $0 }).sorted(by: { $0.lowerBound > $1.lowerBound }) { rest.removeSubrange(range) }
         title = dueWords == nil && starWord == nil ? text : rest.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// The day a `dateRegex` match names; without a year, the next one to come. Nil for one that doesn't exist, like 31/2.
+    private static func day(_ match: NSTextCheckingResult, in text: String, today: Date, calendar: Calendar, monthFirst: Bool) -> Date? {
+        func group(_ i: Int) -> String? { Range(match.range(at: i), in: text).map { String(text[$0]) } }
+        func number(_ i: Int) -> Int? { group(i).flatMap { Int($0) } }
+        func named(_ i: Int) -> Int? { group(i).flatMap { months.firstIndex(of: String($0.lowercased().prefix(3))) }.map { $0 + 1 } }
+        let (year, month, day): (Int?, Int?, Int?)
+        if let y = number(1) { (year, month, day) = (y, number(2), number(3)) }
+        else if let m = named(4) { (year, month, day) = (number(6), m, number(5)) }
+        else if let m = named(8) { (year, month, day) = (number(9), m, number(7)) }
+        else if let a = number(10), let b = number(11) {
+            let first = a > 12 ? false : b > 12 ? true : monthFirst   // a number over 12 can only be the day
+            (year, month, day) = (number(12), first ? a : b, first ? b : a)
+        } else { (year, month, day) = (number(15), number(14), number(13)) }
+        guard let month, let day else { return nil }
+        let fullYear = year.map { $0 < 100 ? 2000 + $0 : $0 }
+        guard let date = calendar.date(from: DateComponents(year: fullYear ?? calendar.component(.year, from: today), month: month, day: day)),
+              calendar.component(.month, from: date) == month, calendar.component(.day, from: date) == day else { return nil }
+        return fullYear == nil && date < today ? calendar.date(byAdding: .year, value: 1, to: date) : date
     }
 }
 
@@ -231,7 +275,8 @@ struct QuickAddBadges: View {
         switch Calendar.laes.dateComponents([.day], from: Calendar.laes.startOfDay(for: .now), to: due).day {
         case 0: "Today"
         case 1: "Tomorrow"
-        default: due.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        default: Calendar.laes.isDate(due, equalTo: .now, toGranularity: .year) ? due.formatted(.dateTime.weekday(.wide).day().month(.wide))
+                                                                                  : due.formatted(.dateTime.day().month(.wide).year())
         }
     }
 }
@@ -464,17 +509,40 @@ struct TaskListView: View {
     @State private var selectedID: String?   // task shown in the details panel
     @State private var listEdit: ListEdit?
     @State private var added: [String] = []   // tasks added to the open list, shown last
+    @State private var hiddenRows: [TodoTask]?   // the list as it was when another view came in front: kept still till back
     @AppStorage("taskSort") private var sort = TaskSort.list
 
     private var current: TaskSource { source ?? .planned }
     private var today: Date { Calendar.laes.startOfDay(for: now) }
     private var lists: [TaskList] { store.visibleLists.filter { !$0.isBuiltIn } }   // the user's own, reorderable
     private var shown: [TodoTask] { store.sortedTasks(in: current, planned: planned, now: now, by: sort, addedLast: added) }
+    /// `shown`, or while hidden the rows as they were: a sync or the weeks paging doesn't re-sort and redo the list out
+    /// of sight.
+    private var rows: [TodoTask] { isShown ? shown : hiddenRows ?? shown }
     private var title: String { store.title(of: current) }
     private func tasks(in source: TaskSource) -> [TodoTask] { store.tasks(in: source) }
 
     var body: some View {
-        // The lists sit on the window's background; the tasks and the open task's details on cards beside them.
+        panes
+        .padding([.trailing, .bottom], 10)   // the toolbar keeps 8 pt above the cards, as above the weeks
+        .focusedSceneValue(\.selectedTask, isShown ? selected : nil)
+        .onChange(of: isShown) { hiddenRows = isShown ? nil : shown }
+        .onChange(of: source) { added = []; Trace.ui("Open list") }   // selection writes the state through a binding
+        .onChange(of: selectedID) { if selectedID != nil { Trace.ui("Open task") } }
+        .onChange(of: store.openTask, initial: true) {   // found by the search
+            guard let id = store.openTask else { return }
+            store.openTask = nil
+            if store.visibleCompleted.contains(where: { $0.id == id }) { return source = .completed }
+            if !shown.contains(where: { $0.id == id }), let task = store.visibleTasks.first(where: { $0.id == id }) { source = .list(task.listID) }
+            selectedID = id
+        }
+        #if DEBUG
+        .onAppear { if ProcessInfo.processInfo.arguments.contains("-openFirstTask") { selectedID = shown.first?.id } }   // for screenshots
+        #endif
+    }
+
+    /// The lists on the window's background; the tasks and the open task's details on cards beside them.
+    private var panes: some View {
         HStack(spacing: 10) {
             sidebar.frame(width: 250)   // as wide as the notes list
             VStack(alignment: .leading, spacing: 0) {
@@ -505,20 +573,6 @@ struct TaskListView: View {
                 .disabled(!isShown)
             }
         }
-        .padding([.trailing, .bottom], 10)   // the toolbar keeps 8 pt above the cards, as above the weeks
-        .focusedSceneValue(\.selectedTask, isShown ? selected : nil)
-        .onChange(of: source) { added = []; Trace.ui("Open list") }   // selection writes the state through a binding
-        .onChange(of: selectedID) { if selectedID != nil { Trace.ui("Open task") } }
-        .onChange(of: store.openTask, initial: true) {   // found by the search
-            guard let id = store.openTask else { return }
-            store.openTask = nil
-            if store.visibleCompleted.contains(where: { $0.id == id }) { return source = .completed }
-            if !shown.contains(where: { $0.id == id }), let task = store.visibleTasks.first(where: { $0.id == id }) { source = .list(task.listID) }
-            selectedID = id
-        }
-        #if DEBUG
-        .onAppear { if ProcessInfo.processInfo.arguments.contains("-openFirstTask") { selectedID = shown.first?.id } }   // for screenshots
-        #endif
     }
 
     #if DEBUG
@@ -621,10 +675,11 @@ struct TaskListView: View {
     private var taskList: some View {
         ScrollViewReader { proxy in
             ScrollView {
+                let shown = rows, selectedTaskID = selected?.id   // once per update, not per row
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(shown) { task in
-                        TaskListRow(task: task, today: today, showsList: !isSingleList, isSelected: task.id == selected?.id) {
-                            selectedID = selected?.id == task.id ? nil : task.id
+                        TaskListRow(task: task, today: today, showsList: !isSingleList, isSelected: task.id == selectedTaskID) {
+                            selectedID = selectedTaskID == task.id ? nil : task.id
                         }
                     }
                     if shown.isEmpty {

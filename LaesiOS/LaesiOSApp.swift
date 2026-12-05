@@ -45,20 +45,27 @@ struct LaesiOSApp: App {
 struct RootView: View {
     @Environment(AppStore.self) private var store
     @State private var tab = 0
+    @State private var calendarToToday = 0   // a tap on Calendar while it is showing: back to today
 
     var body: some View {
         TabView(selection: Binding(get: { tab }, set: { new in
-            Trace.ui("Switch tab", ["calendar", "tasks", "notes"][new])   // from the tap, so it includes the update
+            Trace.ui("Switch tab", ["calendar", "tasks", "notes", "ask"][new])   // from the tap, so it includes the update
+            if new == 0, tab == 0 { calendarToToday += 1 }
             tab = new
         })) {
             Tab("Calendar", systemImage: "calendar", value: 0) {
-                NavigationStack { CalendarScreen().appToolbar() }
+                NavigationStack { CalendarScreen(toToday: calendarToToday).appToolbar() }
             }
             Tab("Tasks", systemImage: "checklist", value: 1) {
                 TasksScreen()
             }
             Tab("Notes", systemImage: "note.text", value: 2) {
                 NotesScreen()
+            }
+            if AskModel.isOn {
+                Tab("Ask", systemImage: "sparkles", value: 3) {
+                    AskScreen(open: open)
+                }
             }
         }
         .onChange(of: store.openNote, initial: true) {
@@ -76,11 +83,23 @@ struct RootView: View {
             case .event(let id):
                 tab = 0
                 if let event = store.visibleEvents.first(where: { $0.id == id }) { store.show(event: event) }
+            case .join(let link): UIApplication.shared.open(link)
             case nil: break
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if let message = store.errorMessage { errorBar(message) }
+        }
+    }
+
+    /// An item an answer cites, on its own tab.
+    private func open(_ hit: SearchResults.Hit) {
+        switch hit.target {
+        case .task(let id): (tab, store.openTask) = (1, id)
+        case .note(let name): store.openNote = name   // switches to Notes
+        case .event(let event):
+            tab = 0
+            store.show(event: event)
         }
     }
 
